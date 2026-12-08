@@ -149,10 +149,20 @@ def _baseline(deps: Deps, alert: Alert) -> dict:
     }
 
 
+# Model gone / wrong name / bad key: every later call fails the same way, so stop instead of scoring zeros.
+FATAL_HTTP = {401, 404, 410}
+
+
+def _is_fatal(e: Exception) -> bool:
+    return getattr(e, "status_code", None) in FATAL_HTTP
+
+
 def _safely(fn, *args) -> dict:
     try:
         return fn(*args)
     except Exception as e:  # one failing scenario (e.g. unparseable LLM output) must not kill a 30-min run
+        if _is_fatal(e):
+            raise
         log.exception("run failed")
         return {"error": f"{type(e).__name__}: {e}"}
 
@@ -217,9 +227,23 @@ def main(argv: list[str] | None = None) -> int:
             log.info("  agent=%s baseline=%s cleared=%s", row["agent_category"], row["baseline_category"], cleared)
             with (run_dir / "results.jsonl").open("a", encoding="utf-8") as f:
                 f.write(json.dumps(row) + "\n")
+    except Exception as e:
+        if not _is_fatal(e):
+            raise
+        log.error(
+            "LLM endpoint returned HTTP %s for model %r: %s. Pick another model (OPENAI_MODEL / OLLAMA_MODEL) or "
+            "check the API key. Stopping; no summary written.",
+            e.status_code,
+            model,
+            e,
+        )
+        return 2
     finally:
         proc.terminate()
 
+    if not any(not r["error"] for r in rows):
+        log.error("No scenario completed without an error; not writing a summary. See the errors above.")
+        return 1
     summary = summarize(rows, model)
     (run_dir / "summary.md").write_text(summary, encoding="utf-8")
     print(summary)
