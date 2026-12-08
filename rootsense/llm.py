@@ -1,0 +1,81 @@
+"""LLM provider switch and the single entry point for structured LLM calls."""
+
+from __future__ import annotations
+
+import logging
+import time
+from typing import Any, TypeVar
+
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
+from pydantic import BaseModel
+
+from rootsense.config import Settings
+from rootsense.state import LLMUsage
+
+log = logging.getLogger(__name__)
+T = TypeVar("T", bound=BaseModel)
+
+
+class LLMError(RuntimeError):
+    pass
+
+
+def get_llm(settings: Settings) -> BaseChatModel:
+    """Return a chat model for the configured provider. Imports are lazy so unused providers need no deps."""
+    if settings.llm_provider == "ollama":
+        from langchain_ollama import ChatOllama
+
+        return ChatOllama(
+            model=settings.ollama_model,
+            base_url=settings.ollama_base_url,
+            temperature=settings.llm_temperature,
+        )
+    if settings.llm_provider == "bedrock":
+        try:
+            from langchain_aws import ChatBedrockConverse
+        except ImportError as e:  # pragma: no cover - optional dependency
+            raise LLMError("Install the bedrock extra: pip install -e '.[bedrock]'") from e
+        return ChatBedrockConverse(
+            model=settings.bedrock_model_id,
+            region_name=settings.aws_region,
+            temperature=settings.llm_temperature,
+        )
+    raise LLMError(f"Unknown LLM_PROVIDER {settings.llm_provider!r}")
+
+
+def structured_call(
+    llm: BaseChatModel, schema: type[T], system: str, user: str, node: str, retries: int = 1
+) -> tuple[T, LLMUsage]:
+    """Call the LLM with a Pydantic output schema; return the parsed object and token usage.
+
+    `include_raw=True` keeps the raw AIMessage so we can read `usage_metadata` (needed for cost-per-incident
+    in Phase 3) and see parsing errors instead of an opaque exception. One retry covers the occasional
+    malformed JSON from small local models.
+    """
+    messages: list[BaseMessage] = [SystemMessage(system), HumanMessage(user)]
+    runnable = llm.with_structured_output(schema, include_raw=True)
+    usage = LLMUsage(node=node)
+    last_error: Any = None
+    for attempt in range(retries + 1):
+        start = time.perf_counter()
+        out = runnable.invoke(messages)
+        usage = _add_usage(usage, out.get("raw"), (time.perf_counter() - start) * 1000)
+        parsed = out.get("parsed")
+        if isinstance(parsed, schema):
+            return parsed, usage
+        if isinstance(parsed, dict):
+            return schema.model_validate(parsed), usage
+        last_error = out.get("parsing_error")
+        log.warning("%s: structured output failed (attempt %d): %s", node, attempt + 1, last_error)
+    raise LLMError(f"{node}: could not parse {schema.__name__}: {last_error}")
+
+
+def _add_usage(usage: LLMUsage, raw: Any, latency_ms: float) -> LLMUsage:
+    meta = getattr(raw, "usage_metadata", None) or {}
+    return LLMUsage(
+        node=usage.node,
+        input_tokens=usage.input_tokens + int(meta.get("input_tokens", 0)),
+        output_tokens=usage.output_tokens + int(meta.get("output_tokens", 0)),
+        latency_ms=usage.latency_ms + latency_ms,
+    )
