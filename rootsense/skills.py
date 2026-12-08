@@ -18,7 +18,7 @@ class Skill:
     path: Path
 
     def body(self) -> str:
-        return _split(self.path.read_text())[1]
+        return _split(self.path.read_text(encoding="utf-8"))[1]
 
 
 def _split(text: str) -> tuple[dict, str]:
@@ -31,7 +31,7 @@ def _split(text: str) -> tuple[dict, str]:
 def load_skills(skills_dir: Path) -> dict[str, Skill]:
     skills = {}
     for path in sorted(Path(skills_dir).glob("*/SKILL.md")):
-        meta, _ = _split(path.read_text())
+        meta, _ = _split(path.read_text(encoding="utf-8"))
         skill = Skill(
             name=meta["name"],
             description=meta["description"].strip(),

@@ -53,6 +53,11 @@ def test_anomaly_detected_despite_baseline_spike():
     assert a.metric == "latency_p95_ms" and a.change_pct > 300
 
 
+def test_tiny_absolute_move_on_zero_baseline_is_ignored():
+    # 0 -> 0.1 in-use connections is "+10000%" but meaningless (seen in the first real run)
+    assert detect_anomalies(_points("db_pool_in_use", [0.1, 0.2, 0.0]), _points("db_pool_in_use", [0, 0, 0, 0])) == []
+
+
 def test_noise_is_not_an_anomaly():
     baseline = _points("rps", [20, 21, 19, 20, 22])
     assert detect_anomalies(_points("rps", [21, 20, 22]), baseline) == []

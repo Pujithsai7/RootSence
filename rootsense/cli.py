@@ -49,7 +49,7 @@ def _ask(payload: dict, approver: str, auto_yes: bool) -> dict:
 
 def run(alert_path: Path, approver: str, auto_yes: bool) -> int:
     settings = get_settings()
-    alert = Alert.model_validate_json(alert_path.read_text())
+    alert = Alert.model_validate_json(alert_path.read_text(encoding="utf-8"))
     incident_id = f"inc-{uuid.uuid4().hex[:8]}"
     graph = build_graph(Deps.from_settings(settings))
     config = {"configurable": {"thread_id": incident_id}}
@@ -67,7 +67,7 @@ def run(alert_path: Path, approver: str, auto_yes: bool) -> int:
     state = graph.get_state(config).values
     settings.reports_dir.mkdir(parents=True, exist_ok=True)
     out = settings.reports_dir / f"{incident_id}.md"
-    out.write_text(state["report_markdown"])
+    out.write_text(state["report_markdown"], encoding="utf-8")
     print(f"\nReport written to {out}")
     ex = state.get("execution")
     return 0 if ex is None or ex.healthy_after else 1
@@ -82,6 +82,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--yes", action="store_true", help="auto-approve (demos only)")
     args = parser.parse_args(argv)
     logging.basicConfig(level=get_settings().log_level, format="%(levelname)s %(name)s: %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # one INFO line per Ollama / health call is noise
     if not args.alert.exists():
         print(f"alert file {args.alert} not found — run `make scenario` first", file=sys.stderr)
         return 2
