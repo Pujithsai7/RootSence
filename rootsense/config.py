@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     bedrock_model_id: str = "anthropic.claude-3-5-haiku-20241022-v1:0"
     aws_region: str = "us-east-1"
     llm_temperature: float = 0.0
+    retrieval: Literal["hybrid", "bm25"] = "hybrid"
+    ollama_embed_model: str = "nomic-embed-text"
 
     confidence_threshold: float = 0.6
     max_rca_iterations: int = 2  # total root-cause passes (1 initial + 1 refinement)
