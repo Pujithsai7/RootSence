@@ -5,7 +5,7 @@ from chaos.run_scenario import SCENARIOS
 from demo_service.faults import FAULTS, RED_HERRINGS
 from rootsense.config import ROOT
 from rootsense.eval.baseline import baseline_prompt, run_baseline
-from rootsense.eval.harness import run_agent, score_row, select, summarize
+from rootsense.eval.harness import _safely, run_agent, score_row, select, summarize
 from rootsense.skills import load_skills
 from rootsense.state import RootCauseHypothesis
 
@@ -89,3 +89,17 @@ def test_baseline_sees_raw_logs_capped(make_deps, alert):
     deps, _, _ = make_deps()
     prompt = baseline_prompt(deps, alert, max_lines=10)
     assert "QueuePool limit" in prompt and "(last 10 lines)" in prompt
+
+
+def test_safely_stops_on_fatal_http_but_survives_other_errors():
+    import pytest
+
+    class Gone(Exception):
+        status_code = 410
+
+    def boom(exc):
+        raise exc
+
+    with pytest.raises(Gone):
+        _safely(boom, Gone("model removed"))
+    assert "ValueError" in _safely(boom, ValueError("bad json"))["error"]
