@@ -1,11 +1,46 @@
 # RootSense — Multi-Agent Incident Response Copilot
 
+[![CI](https://github.com/Pujithsai7/RootSence/actions/workflows/ci.yml/badge.svg)](https://github.com/Pujithsai7/RootSence/actions/workflows/ci.yml)
+
 When a production alert fires, RootSense investigates it: agents gather evidence from logs, metrics and past
 postmortems, form a root-cause hypothesis with a confidence score, pick a runbook skill, propose a fix from
 that skill's allowlist only, and **wait for human approval** before executing anything.
 
-> Status: **Phase 4** (local with Ollama; AWS code written but not deployed). The evaluation harness is built; the results table below is waiting for
+> Status: **Phase 5** (all phases built). Local path runs with Ollama; AWS code is written but not deployed;
+> eval numbers are pending the first local `make eval` run. The evaluation harness is built; the results table below is waiting for
 > its first real run. See [docs/PLAN.md](docs/PLAN.md).
+
+**See it run:** [docs/demo](docs/demo/README.md): a recorded run from fault to fix (with a scripted LLM; see the note there).
+
+## Architecture
+
+```mermaid
+flowchart TB
+  subgraph Telemetry["Telemetry sources (interfaces)"]
+    LS[LogSource] --- MS[MetricSource] --- HS[HistorySource]
+  end
+  subgraph Local["Local (default)"]
+    F1[var/logs/*.jsonl] --> LS
+    F2[var/metrics/*.jsonl] --> MS
+    PM[data/postmortems: BM25 + Ollama embeddings] --> HS
+    OL[Ollama qwen2.5:7b]
+    MEM[(MemorySaver)]
+  end
+  subgraph AWS["AWS (Phase 4, untested)"]
+    CWL[CloudWatch Logs] --> LS
+    CWM[CloudWatch metrics via EMF] --> MS
+    BR[Bedrock]
+    DDB[(DynamoDB checkpoints)]
+    SNS[SNS approval email]
+  end
+  SVC[Demo orders service + chaos faults] --> F1 & F2
+  SVC -. ECS stdout .-> CWL & CWM
+  G[LangGraph copilot] --> Telemetry
+  G -- LLM --> OL & BR
+  G -- checkpoints --> MEM & DDB
+  G -- interrupt --> H{{Human approval: CLI or SNS + resume}}
+  H -- approved --> X[Executor: allowlisted admin API calls] --> SVC
+```
 
 ## Graph
 

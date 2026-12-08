@@ -1,0 +1,85 @@
+{
+  "incident_id": "inc-4f8adf11",
+  "trace": [
+    {
+      "ts": "2026-12-08T11:48:23.013437Z",
+      "node": "triage",
+      "message": "high on orders: latency_p95_ms=2130.4 (threshold 800)",
+      "duration_ms": 0.024958000039987382
+    },
+    {
+      "ts": "2026-12-08T11:48:23.027565Z",
+      "node": "history",
+      "message": "2025-06-02-payments-provider-latency (0.0164), 2025-03-14-checkout-connection-starvation (0.0161)",
+      "duration_ms": 13.03362599992397
+    },
+    {
+      "ts": "2026-12-08T11:48:23.038113Z",
+      "node": "logs",
+      "message": "761 lines, 4 signatures, 2 new",
+      "duration_ms": 23.0717019999247
+    },
+    {
+      "ts": "2026-12-08T11:48:23.040143Z",
+      "node": "metrics",
+      "message": "dependency_latency_ms +3507%, latency_p95_ms +2036%, error_rate +18598%",
+      "duration_ms": 19.563053999945623
+    },
+    {
+      "ts": "2026-12-08T11:48:23.041236Z",
+      "node": "root_cause",
+      "message": "pass 1: slow_dependency (confidence 0.90)",
+      "duration_ms": 0.2680539998891618
+    },
+    {
+      "ts": "2026-12-08T11:48:23.042783Z",
+      "node": "skill_selector",
+      "message": "slow-downstream-dependency",
+      "duration_ms": 0.9471529999700579
+    },
+    {
+      "ts": "2026-12-08T11:48:23.044508Z",
+      "node": "remediation",
+      "message": "['enable_circuit_breaker']; rejected []",
+      "duration_ms": 0.8776549998401606
+    },
+    {
+      "ts": "2026-12-08T11:48:23.047756Z",
+      "node": "approval",
+      "message": "approved by pujith",
+      "duration_ms": 0.014724000038768281
+    },
+    {
+      "ts": "2026-12-08T11:48:23.052561Z",
+      "node": "executor",
+      "message": "1/1 actions ok, healthy_after=True",
+      "duration_ms": 3.6483939998106507
+    },
+    {
+      "ts": "2026-12-08T11:48:23.053278Z",
+      "node": "report",
+      "message": "2260 chars",
+      "duration_ms": 0.1368700000057288
+    }
+  ],
+  "llm_usage": [
+    {
+      "node": "logs",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0.039855999830251676
+    },
+    {
+      "node": "root_cause",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0.04832299987356237
+    },
+    {
+      "node": "remediation",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_ms": 0.023985000098036835
+    }
+  ]
+}
