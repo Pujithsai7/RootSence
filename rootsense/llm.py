@@ -53,7 +53,10 @@ def get_llm(settings: Settings) -> BaseChatModel:
 
 
 def _compat_chat(settings: Settings) -> BaseChatModel:
-    from langchain_openai import ChatOpenAI
+    try:
+        from langchain_openai import ChatOpenAI
+    except ImportError as e:  # existing venvs predate this dependency
+        raise LLMError('langchain-openai is missing: re-run `pip install -e ".[dev]"` (or `make install`)') from e
 
     class CompatChatOpenAI(ChatOpenAI):
         # Many hosted open-weight models support tool calling but not OpenAI's json_schema response format.
