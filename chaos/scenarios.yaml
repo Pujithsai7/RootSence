@@ -1,5 +1,7 @@
-# Ground truth for evaluation. Phase 1 ships 6 scenarios; Phase 3 grows this to ~20 with a dev/test split.
-# `expected_category` / `expected_skill` are NEVER visible to the copilot — only the alert and telemetry are.
+# Ground truth for evaluation: 20 scenarios, 8 dev / 12 test.
+# Rules: tune prompts on `dev` only; report `test`. `expected_*` fields are NEVER shown to the copilot or the
+# baseline: they only see the alert and the telemetry.
+# Red herrings: `deploy` = harmless release just before the fault; `disk_warning` = disk at 83% with warnings.
 defaults:
   baseline_seconds: 30
   fault_seconds: 25
@@ -17,7 +19,7 @@ scenarios:
   - name: slow_dependency_with_deploy
     split: dev
     fault: slow_dependency
-    red_herrings: [deploy]   # a harmless release lands just before the dependency slows down
+    red_herrings: [deploy]
     alert: {name: OrdersHighLatency, metric: latency_p95_ms, threshold: 800}
     expected_category: slow_dependency
     expected_skill: slow-downstream-dependency
@@ -31,7 +33,7 @@ scenarios:
     expected_skill: memory-leak
 
   - name: bad_config_deploy
-    split: test
+    split: dev
     fault: bad_config_deploy
     red_herrings: []
     alert: {name: OrdersHighErrorRate, metric: error_rate, threshold: 0.05}
@@ -39,9 +41,125 @@ scenarios:
     expected_skill: bad-config-deploy
 
   - name: disk_full
+    split: dev
+    fault: disk_full
+    red_herrings: []
+    alert: {name: OrdersHighErrorRate, metric: error_rate, threshold: 0.05}
+    expected_category: disk_full
+    expected_skill: disk-full
+
+  - name: cache_outage
+    split: dev
+    fault: cache_outage
+    red_herrings: []
+    alert: {name: OrdersHighLatency, metric: latency_p95_ms, threshold: 120}
+    expected_category: cache_outage
+    expected_skill: cache-outage
+
+  - name: db_pool_with_disk_warning
+    split: dev
+    fault: db_pool_exhaustion
+    red_herrings: [disk_warning]
+    alert: {name: OrdersHighErrorRate, metric: error_rate, threshold: 0.05}
+    expected_category: db_pool_exhaustion
+    expected_skill: db-pool-exhaustion
+
+  - name: cache_outage_with_deploy
+    split: dev
+    fault: cache_outage
+    red_herrings: [deploy]
+    alert: {name: OrdersHighLatency, metric: latency_p95_ms, threshold: 120}
+    expected_category: cache_outage
+    expected_skill: cache-outage
+
+  - name: db_pool_with_deploy
+    split: test
+    fault: db_pool_exhaustion
+    red_herrings: [deploy]
+    alert: {name: OrdersHighErrorRate, metric: error_rate, threshold: 0.05}
+    expected_category: db_pool_exhaustion
+    expected_skill: db-pool-exhaustion
+
+  - name: db_pool_low_traffic
+    split: test
+    fault: db_pool_exhaustion
+    red_herrings: []
+    rps: 8
+    alert: {name: OrdersHighErrorRate, metric: error_rate, threshold: 0.05}
+    expected_category: db_pool_exhaustion
+    expected_skill: db-pool-exhaustion
+
+  - name: slow_dependency
+    split: test
+    fault: slow_dependency
+    red_herrings: []
+    alert: {name: OrdersHighLatency, metric: latency_p95_ms, threshold: 800}
+    expected_category: slow_dependency
+    expected_skill: slow-downstream-dependency
+
+  - name: slow_dependency_with_disk_warning
+    split: test
+    fault: slow_dependency
+    red_herrings: [disk_warning]
+    alert: {name: OrdersHighLatency, metric: latency_p95_ms, threshold: 800}
+    expected_category: slow_dependency
+    expected_skill: slow-downstream-dependency
+
+  - name: slow_dependency_high_traffic
+    split: test
+    fault: slow_dependency
+    red_herrings: []
+    rps: 35
+    alert: {name: OrdersHighLatency, metric: latency_p95_ms, threshold: 800}
+    expected_category: slow_dependency
+    expected_skill: slow-downstream-dependency
+
+  - name: memory_leak_with_deploy
+    split: test
+    fault: memory_leak
+    red_herrings: [deploy]
+    alert: {name: OrdersHighMemory, metric: memory_rss_mb, threshold: 300}
+    expected_category: memory_leak
+    expected_skill: memory-leak
+
+  - name: memory_leak_with_disk_warning
+    split: test
+    fault: memory_leak
+    red_herrings: [disk_warning]
+    alert: {name: OrdersHighMemory, metric: memory_rss_mb, threshold: 300}
+    expected_category: memory_leak
+    expected_skill: memory-leak
+
+  - name: bad_config_deploy_with_disk_warning
+    split: test
+    fault: bad_config_deploy
+    red_herrings: [disk_warning]
+    alert: {name: OrdersHighErrorRate, metric: error_rate, threshold: 0.05}
+    expected_category: bad_config_deploy
+    expected_skill: bad-config-deploy
+
+  - name: bad_config_low_traffic
+    split: test
+    fault: bad_config_deploy
+    red_herrings: []
+    rps: 8
+    alert: {name: OrdersHighErrorRate, metric: error_rate, threshold: 0.05}
+    expected_category: bad_config_deploy
+    expected_skill: bad-config-deploy
+
+  - name: disk_full_with_deploy
+    split: test
+    fault: disk_full
+    red_herrings: [deploy]
+    alert: {name: OrdersHighErrorRate, metric: error_rate, threshold: 0.05}
+    expected_category: disk_full
+    expected_skill: disk-full
+
+  - name: disk_full_high_traffic
     split: test
     fault: disk_full
     red_herrings: []
+    rps: 35
     alert: {name: OrdersHighErrorRate, metric: error_rate, threshold: 0.05}
     expected_category: disk_full
     expected_skill: disk-full
@@ -49,7 +167,7 @@ scenarios:
   - name: cache_outage_with_disk_warning
     split: test
     fault: cache_outage
-    red_herrings: [disk_warning]   # disk at 83% logs warnings, but it is not the cause
+    red_herrings: [disk_warning]
     alert: {name: OrdersHighLatency, metric: latency_p95_ms, threshold: 120}
     expected_category: cache_outage
     expected_skill: cache-outage

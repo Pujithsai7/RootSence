@@ -39,8 +39,8 @@
 | Phase | State | Notes |
 |---|---|---|
 | 1 | Done | First real Ollama run (Windows) exposed a wrong skill choice, a Windows encoding crash and a misleading metric; fixed in PR #4. |
-| 2 | In review | Hybrid retrieval (BM25 + Ollama embeddings, RRF, BM25 fallback), LangSmith tracing via env + local `reports/<id>.trace.json`, live token streaming in the CLI. BM25 vs hybrid is compared on the dev split in Phase 3. |
-| 3 | Not started | 6 scenarios exist (one per skill, two with red herrings); no accuracy numbers yet. |
+| 2 | Done | Hybrid retrieval (BM25 + Ollama embeddings, RRF, BM25 fallback), LangSmith tracing via env + local `reports/<id>.trace.json`, live token streaming in the CLI. BM25 vs hybrid is compared on the dev split in Phase 3. |
+| 3 | In review | 20 scenarios (8 dev / 12 test), single-call baseline, `make eval` harness (starts its own service, writes results.jsonl + summary.md). No numbers yet: the first real Ollama run fills the README table. |
 | 4 | Not started | |
 | 5 | Not started | |
 

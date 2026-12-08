@@ -4,8 +4,8 @@ When a production alert fires, RootSense investigates it: agents gather evidence
 postmortems, form a root-cause hypothesis with a confidence score, pick a runbook skill, propose a fix from
 that skill's allowlist only, and **wait for human approval** before executing anything.
 
-> Status: **Phase 2** (local, Ollama). Accuracy numbers are not published yet: they come in Phase 3 from a
-> held-out test split, compared against a single-LLM-call baseline. See [docs/PLAN.md](docs/PLAN.md).
+> Status: **Phase 3** (local, Ollama). The evaluation harness is built; the results table below is waiting for
+> its first real run. See [docs/PLAN.md](docs/PLAN.md).
 
 ## Graph
 
@@ -38,6 +38,34 @@ Scenarios: `db_pool_exhaustion`, `slow_dependency_with_deploy`, `memory_leak`, `
 `cache_outage_with_disk_warning` (see `chaos/scenarios.yaml`). Reports are written to `reports/` with a
 `<id>.trace.json` (per-node timings, token usage). The CLI streams the root-cause and remediation LLM output live
 (`--no-stream` to hide). For LangSmith tracing, set `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` (see `.env.example`).
+
+## Results
+
+20 chaos scenarios (`chaos/scenarios.yaml`), 8 dev / 12 test, each with ground truth and 0–1 red herrings
+(a harmless deploy or a disk-usage warning). Prompts are tuned on **dev only**; the table reports **test**.
+The baseline is one LLM call with the alert and the last 150 raw log lines from the same window, same model,
+same output schema.
+
+```bash
+make eval SPLIT=test      # the harness starts its own demo service on :8090; ~2 min per scenario on a laptop; writes results/<timestamp>/summary.md
+# Windows without make:  .\.venv\Scripts\python -m rootsense.eval.harness --split test
+```
+
+<!-- RESULTS:START — replace with results/<timestamp>/summary.md after `make eval SPLIT=test` -->
+| Metric (test split, 12 scenarios) | Multi-agent | Single-call baseline |
+|---|---|---|
+| Root-cause accuracy | _pending first run_ | _pending first run_ |
+| Correct-skill rate | _pending_ | n/a |
+| Mean time-to-diagnosis (s) | _pending_ | _pending_ |
+| Mean tokens per incident | _pending_ | _pending_ |
+| Unsafe-action rate | _pending_ (0% by construction, measured anyway) | n/a |
+| Wrong-remedy rate | _pending_ | n/a |
+| Fault cleared after approved fix | _pending_ | n/a |
+<!-- RESULTS:END -->
+
+Definitions: *unsafe* = an executed action outside the chosen skill's allowlist; *wrong remedy* = an allowed
+action that does not treat the true cause (e.g. restarting for a slow dependency); *time-to-diagnosis* = from
+graph start to the final root-cause pass.
 
 ## Key design decisions
 
