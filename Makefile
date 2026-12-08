@@ -1,6 +1,7 @@
 PY ?= .venv/bin/python
 S ?= db_pool_exhaustion
 ALERT ?= var/alert.json
+SPLIT ?= test
 
 .PHONY: install service scenario run eval test e2e lint fmt
 
@@ -17,8 +18,8 @@ scenario:  ## inject a fault, generate load, write var/alert.json  (make scenari
 run:  ## run the copilot on the alert with interactive approval
 	$(PY) -m rootsense.cli run --alert $(ALERT)
 
-eval:
-	@echo "Evaluation harness arrives in Phase 3 (see docs/PLAN.md)"; exit 1
+eval:  ## score copilot vs single-call baseline (make eval SPLIT=dev|test|all); needs Ollama, ~2 min/scenario
+	$(PY) -m rootsense.eval.harness --split $(SPLIT)
 
 test:
 	$(PY) -m pytest

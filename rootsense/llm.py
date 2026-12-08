@@ -31,6 +31,7 @@ def get_llm(settings: Settings) -> BaseChatModel:
             model=settings.ollama_model,
             base_url=settings.ollama_base_url,
             temperature=settings.llm_temperature,
+            num_ctx=settings.ollama_num_ctx,  # Ollama's default window silently truncates long prompts
         )
     if settings.llm_provider == "bedrock":
         try:

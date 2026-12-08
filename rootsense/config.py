@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     llm_provider: Literal["ollama", "bedrock"] = "ollama"
     ollama_model: str = "qwen2.5:7b"
     ollama_base_url: str = "http://localhost:11434"
+    ollama_num_ctx: int = 8192
     bedrock_model_id: str = "anthropic.claude-3-5-haiku-20241022-v1:0"
     aws_region: str = "us-east-1"
     llm_temperature: float = 0.0

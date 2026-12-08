@@ -65,7 +65,8 @@ make scenario S=slow_dependency_with_deploy   # inject fault, generate load, wri
 make run         # run the copilot on var/alert.json (interactive approval)
 make test        # pytest
 make lint        # ruff check + format check
-make eval        # Phase 3
+make eval SPLIT=test   # copilot vs single-call baseline over chaos scenarios -> results/<ts>/summary.md
+make e2e         # real service + scenarios + graph with a scripted LLM
 ```
 
 ## Conventions
