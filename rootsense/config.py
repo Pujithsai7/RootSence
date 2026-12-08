@@ -19,9 +19,9 @@ class Settings(BaseSettings):
     bedrock_model_id: str = ""  # model or inference-profile ID enabled in your account/region
     aws_region: str = "us-east-1"
     # Any OpenAI-compatible endpoint (Groq, OpenRouter, Together, vLLM...). Key comes from env/.env only.
-    openai_base_url: str = "https://api.groq.com/openai/v1"
+    openai_base_url: str = "https://openrouter.ai/api/v1"
     openai_api_key: str = ""
-    openai_model: str = "openai/gpt-oss-120b"
+    openai_model: str = "google/gemma-4-26b-a4b-it:free"  # open weights, tool calling
     llm_max_retries: int = 6  # SDK retries 429/5xx with exponential backoff (honours Retry-After)
     llm_temperature: float = 0.0
     retrieval: Literal["hybrid", "bm25"] = "hybrid"
