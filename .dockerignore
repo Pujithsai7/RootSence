@@ -1,0 +1,11 @@
+.venv
+var
+reports
+results
+infra/cdk.out
+.git
+**/__pycache__
+rootsense.egg-info
+tests
+docs
+results

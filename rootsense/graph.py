@@ -11,9 +11,9 @@ from functools import partial
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, START, StateGraph
 
+from rootsense.checkpoint import SERDE
 from rootsense.deps import Deps
 from rootsense.nodes.approval import approval, route_after_approval
 from rootsense.nodes.executor import execute
@@ -25,11 +25,9 @@ from rootsense.nodes.report import report
 from rootsense.nodes.root_cause import refine, root_cause, route_after_rca
 from rootsense.nodes.skill_selector import route_after_skill, select_skill
 from rootsense.nodes.triage import triage
-from rootsense.state import IncidentState, state_models
+from rootsense.state import IncidentState
 
 EVIDENCE_AGENTS = ["logs", "metrics", "history"]
-# Explicit allowlist for checkpoint deserialisation: only our own state models may be revived from a checkpoint.
-SERDE = JsonPlusSerializer(allowed_msgpack_modules=[("rootsense.state", n) for n in state_models()])
 
 
 def build_graph(deps: Deps, checkpointer: BaseCheckpointSaver | None = None):

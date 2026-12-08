@@ -8,3 +8,5 @@ reports/
 .ruff_cache/
 *.egg-info/
 results/*/telemetry/
+infra/cdk.out/
+cdk.context.json

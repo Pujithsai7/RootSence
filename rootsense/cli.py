@@ -15,9 +15,11 @@ from pathlib import Path
 
 from langgraph.types import Command
 
+from rootsense.checkpoint import make_checkpointer
 from rootsense.config import get_settings
 from rootsense.deps import Deps
 from rootsense.graph import build_graph
+from rootsense.notify import publish_approval
 from rootsense.state import Alert
 
 
@@ -59,15 +61,9 @@ def _ask(payload: dict, approver: str, auto_yes: bool) -> dict:
     return {"approved": answer in ("y", "yes"), "approver": approver, "comment": comment}
 
 
-def run(alert_path: Path, approver: str, auto_yes: bool, stream_tokens: bool = True) -> int:
+def _drive(graph, config: dict, stream_input, approver: str, auto_yes: bool, stream_tokens: bool) -> dict | None:
+    """Stream the graph to completion. Returns the final state, or None if the plan was sent out for approval."""
     settings = get_settings()
-    alert = Alert.model_validate_json(alert_path.read_text(encoding="utf-8"))
-    incident_id = f"inc-{uuid.uuid4().hex[:8]}"
-    graph = build_graph(Deps.from_settings(settings))
-    config = {"configurable": {"thread_id": incident_id}}
-
-    print(f"RootSense investigating {alert.name} on {alert.service} ({incident_id}) with {settings.llm_provider}")
-    stream_input: dict | Command = {"incident_id": incident_id, "alert": alert}
     while True:
         payload, mid_line = None, False
         modes = ["updates", "messages"] if stream_tokens else ["updates"]
@@ -80,10 +76,16 @@ def run(alert_path: Path, approver: str, auto_yes: bool, stream_tokens: bool = T
                 mid_line = False
             payload = _print_updates(data) or payload
         if payload is None:
-            break
+            return graph.get_state(config).values
+        if settings.approval == "sns" and not auto_yes:
+            publish_approval(settings.sns_topic_arn, payload, settings.aws_region)
+            print(f"\nApproval request sent to SNS. Waiting for: rootsense resume {payload['incident_id']} --approve")
+            return None
         stream_input = Command(resume=_ask(payload, approver, auto_yes))
 
-    state = graph.get_state(config).values
+
+def _finish(state: dict) -> int:
+    settings, incident_id = get_settings(), state["incident_id"]
     settings.reports_dir.mkdir(parents=True, exist_ok=True)
     out = settings.reports_dir / f"{incident_id}.md"
     out.write_text(state["report_markdown"], encoding="utf-8")
@@ -98,6 +100,36 @@ def run(alert_path: Path, approver: str, auto_yes: bool, stream_tokens: bool = T
     return 0 if ex is None or ex.healthy_after else 1
 
 
+def _graph():
+    settings = get_settings()
+    if settings.approval == "sns" and settings.checkpointer == "memory":
+        raise SystemExit("APPROVAL=sns needs CHECKPOINTER=dynamodb: an in-memory pause dies with this process")
+    return build_graph(Deps.from_settings(settings), make_checkpointer(settings))
+
+
+def run(alert_path: Path, approver: str, auto_yes: bool, stream_tokens: bool = True, alert_json: str = "") -> int:
+    settings = get_settings()
+    alert = Alert.model_validate_json(alert_json or alert_path.read_text(encoding="utf-8"))
+    incident_id = f"inc-{uuid.uuid4().hex[:8]}"
+    graph = _graph()
+    config = {"configurable": {"thread_id": incident_id}}
+    print(f"RootSense investigating {alert.name} on {alert.service} ({incident_id}) with {settings.llm_provider}")
+    state = _drive(graph, config, {"incident_id": incident_id, "alert": alert}, approver, auto_yes, stream_tokens)
+    return 0 if state is None else _finish(state)
+
+
+def resume(incident_id: str, approved: bool, approver: str, comment: str = "", stream_tokens: bool = False) -> int:
+    """Continue a paused incident from the checkpointer (DynamoDB on AWS) with the approver's decision."""
+    graph = _graph()
+    config = {"configurable": {"thread_id": incident_id}}
+    if graph.get_state(config).next != ("approval",):
+        print(f"{incident_id} is not waiting for approval", file=sys.stderr)
+        return 2
+    decision = Command(resume={"approved": approved, "approver": approver, "comment": comment})
+    state = _drive(graph, config, decision, approver, False, stream_tokens)
+    return _finish(state)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="rootsense")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -106,13 +138,23 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--approver", default=getpass.getuser())
     r.add_argument("--yes", action="store_true", help="auto-approve (demos only)")
     r.add_argument("--no-stream", action="store_true", help="hide live LLM tokens")
+    r.add_argument("--alert-json", default="", help="alert as a JSON string (e.g. ECS run-task overrides)")
+    rs = sub.add_parser("resume", help="approve or reject a paused incident")
+    rs.add_argument("incident_id")
+    decision = rs.add_mutually_exclusive_group(required=True)
+    decision.add_argument("--approve", action="store_true")
+    decision.add_argument("--reject", action="store_true")
+    rs.add_argument("--approver", default=getpass.getuser())
+    rs.add_argument("--comment", default="")
     args = parser.parse_args(argv)
     logging.basicConfig(level=get_settings().log_level, format="%(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)  # one INFO line per Ollama / health call is noise
-    if not args.alert.exists():
+    if args.cmd == "resume":
+        return resume(args.incident_id, args.approve, args.approver, args.comment)
+    if not args.alert_json and not args.alert.exists():
         print(f"alert file {args.alert} not found — run `make scenario` first", file=sys.stderr)
         return 2
-    return run(args.alert, args.approver, args.yes, stream_tokens=not args.no_stream)
+    return run(args.alert, args.approver, args.yes, stream_tokens=not args.no_stream, alert_json=args.alert_json)
 
 
 if __name__ == "__main__":

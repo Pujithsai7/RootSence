@@ -4,7 +4,7 @@ When a production alert fires, RootSense investigates it: agents gather evidence
 postmortems, form a root-cause hypothesis with a confidence score, pick a runbook skill, propose a fix from
 that skill's allowlist only, and **wait for human approval** before executing anything.
 
-> Status: **Phase 3** (local, Ollama). The evaluation harness is built; the results table below is waiting for
+> Status: **Phase 4** (local with Ollama; AWS code written but not deployed). The evaluation harness is built; the results table below is waiting for
 > its first real run. See [docs/PLAN.md](docs/PLAN.md).
 
 ## Graph
@@ -80,6 +80,16 @@ graph start to the final root-cause pass.
 | Hybrid retrieval with RRF | BM25 catches exact error tokens (`Errno 28`), embeddings (`nomic-embed-text` via Ollama) catch paraphrases. Reciprocal Rank Fusion merges ranks without calibrating score scales. If the embedding model is missing, retrieval falls back to BM25 instead of failing the incident. |
 | Source interfaces | Agents depend on `LogSource` / `MetricSource` / `HistorySource` protocols, so CloudWatch replaces local files without touching nodes. |
 | Honest demo data | Faults log real library error text (`QueuePool limit ... reached`, `Errno 28`), never the ground-truth label (a test enforces it), plus noise and red herrings. |
+
+## AWS (Phase 4, untested on real AWS)
+
+The same code runs on AWS by flipping env vars: `SOURCES=cloudwatch`, `LLM_PROVIDER=bedrock`,
+`CHECKPOINTER=dynamodb`, `APPROVAL=sns`. The CDK stack (`infra/`) creates the demo service on ECS Fargate,
+an on-demand copilot task, DynamoDB checkpoints, SNS approvals and a budget alarm, with no NAT gateway and no
+load balancer to keep idle cost near zero. The approval flow: the copilot pauses, publishes the plan to SNS
+and exits; `rootsense resume <incident_id> --approve` continues from the DynamoDB checkpoint.
+**It synthesizes and is unit-tested with fake AWS clients, but has never been deployed.** Deploy and
+teardown steps: [docs/AWS.md](docs/AWS.md). Vector store cost comparison: [docs/vector-store-costs.md](docs/vector-store-costs.md).
 
 ## Layout
 

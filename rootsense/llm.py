@@ -34,6 +34,8 @@ def get_llm(settings: Settings) -> BaseChatModel:
             num_ctx=settings.ollama_num_ctx,  # Ollama's default window silently truncates long prompts
         )
     if settings.llm_provider == "bedrock":
+        if not settings.bedrock_model_id:
+            raise LLMError("Set BEDROCK_MODEL_ID to a model / inference-profile ID enabled in your Bedrock console")
         try:
             from langchain_aws import ChatBedrockConverse
         except ImportError as e:  # pragma: no cover - optional dependency
