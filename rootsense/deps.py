@@ -8,7 +8,7 @@ from langchain_core.language_models import BaseChatModel
 
 from rootsense.actions import ActionRunner, HttpActionRunner
 from rootsense.config import Settings
-from rootsense.llm import get_llm
+from rootsense.llm import get_embeddings, get_llm
 from rootsense.skills import Skill, load_skills
 from rootsense.sources.base import HistorySource, LogSource, MetricSource
 from rootsense.sources.history import LocalHistorySource
@@ -32,7 +32,7 @@ class Deps:
             llm=get_llm(settings),
             logs=LocalLogSource(settings.log_dir),
             metrics=LocalMetricSource(settings.metrics_dir),
-            history=LocalHistorySource(settings.postmortems_dir),
+            history=LocalHistorySource(settings.postmortems_dir, get_embeddings(settings)),
             skills=load_skills(settings.skills_dir),
             actions=HttpActionRunner(settings.service_base_url),
         )

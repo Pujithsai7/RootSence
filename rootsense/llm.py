@@ -6,6 +6,7 @@ import logging
 import time
 from typing import Any, TypeVar
 
+from langchain_core.embeddings import Embeddings
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel
@@ -42,6 +43,15 @@ def get_llm(settings: Settings) -> BaseChatModel:
             temperature=settings.llm_temperature,
         )
     raise LLMError(f"Unknown LLM_PROVIDER {settings.llm_provider!r}")
+
+
+def get_embeddings(settings: Settings) -> Embeddings | None:
+    """Embedding model for history retrieval, or None for BM25-only. Bedrock (Titan) arrives in Phase 4."""
+    if settings.retrieval != "hybrid" or settings.llm_provider != "ollama":
+        return None
+    from langchain_ollama import OllamaEmbeddings
+
+    return OllamaEmbeddings(model=settings.ollama_embed_model, base_url=settings.ollama_base_url)
 
 
 def structured_call(

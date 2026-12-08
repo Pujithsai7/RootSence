@@ -4,7 +4,7 @@ When a production alert fires, RootSense investigates it: agents gather evidence
 postmortems, form a root-cause hypothesis with a confidence score, pick a runbook skill, propose a fix from
 that skill's allowlist only, and **wait for human approval** before executing anything.
 
-> Status: **Phase 1** (local, Ollama). Accuracy numbers are not published yet: they come in Phase 3 from a
+> Status: **Phase 2** (local, Ollama). Accuracy numbers are not published yet: they come in Phase 3 from a
 > held-out test split, compared against a single-LLM-call baseline. See [docs/PLAN.md](docs/PLAN.md).
 
 ## Graph
@@ -26,6 +26,7 @@ flowchart LR
 ```bash
 make install                       # venv + deps
 ollama pull qwen2.5:7b             # local LLM (default provider)
+ollama pull nomic-embed-text       # embeddings for history retrieval (optional; BM25 fallback)
 make service                       # terminal 1: demo orders service on :8080
 make scenario S=slow_dependency_with_deploy   # terminal 2: baseline traffic, red-herring deploy, fault, alert
 make run                           # investigate var/alert.json, approve the plan, fault gets fixed
@@ -34,7 +35,9 @@ make e2e                           # real service + scenarios + graph with a scr
 ```
 
 Scenarios: `db_pool_exhaustion`, `slow_dependency_with_deploy`, `memory_leak`, `bad_config_deploy`, `disk_full`,
-`cache_outage_with_disk_warning` (see `chaos/scenarios.yaml`). Reports are written to `reports/`.
+`cache_outage_with_disk_warning` (see `chaos/scenarios.yaml`). Reports are written to `reports/` with a
+`<id>.trace.json` (per-node timings, token usage). The CLI streams the root-cause and remediation LLM output live
+(`--no-stream` to hide). For LangSmith tracing, set `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` (see `.env.example`).
 
 ## Key design decisions
 
@@ -46,6 +49,7 @@ Scenarios: `db_pool_exhaustion`, `slow_dependency_with_deploy`, `memory_leak`, `
 | Progressive disclosure for skills | The selector sees only names + descriptions; the full SKILL.md is loaded for the chosen skill. Prompt cost stays flat as skills grow. |
 | "LLM proposes, code disposes" | Remediation output is filtered against the skill's allowlist and Pydantic param schemas (e.g. pool size 10–50). The executor re-checks approval and allowlist (defence in depth). |
 | `interrupt()` + checkpointer for approval | The graph pauses with state persisted; resume with `Command(resume=...)`. MemorySaver locally, DynamoDB in Phase 4, so approval can come from Slack hours later. |
+| Hybrid retrieval with RRF | BM25 catches exact error tokens (`Errno 28`), embeddings (`nomic-embed-text` via Ollama) catch paraphrases. Reciprocal Rank Fusion merges ranks without calibrating score scales. If the embedding model is missing, retrieval falls back to BM25 instead of failing the incident. |
 | Source interfaces | Agents depend on `LogSource` / `MetricSource` / `HistorySource` protocols, so CloudWatch replaces local files without touching nodes. |
 | Honest demo data | Faults log real library error text (`QueuePool limit ... reached`, `Errno 28`), never the ground-truth label (a test enforces it), plus noise and red herrings. |
 

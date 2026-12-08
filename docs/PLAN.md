@@ -38,13 +38,13 @@
 
 | Phase | State | Notes |
 |---|---|---|
-| 1 | In review | Built and unit-tested. The end-to-end flow (service → fault → copilot → approve → fault cleared) is verified with a scripted fake LLM; a real Ollama run must be done on a machine with Ollama. |
-| 2 | Not started | |
+| 1 | Done | First real Ollama run (Windows) exposed a wrong skill choice, a Windows encoding crash and a misleading metric; fixed in PR #4. |
+| 2 | In review | Hybrid retrieval (BM25 + Ollama embeddings, RRF, BM25 fallback), LangSmith tracing via env + local `reports/<id>.trace.json`, live token streaming in the CLI. BM25 vs hybrid is compared on the dev split in Phase 3. |
 | 3 | Not started | 6 scenarios exist (one per skill, two with red herrings); no accuracy numbers yet. |
 | 4 | Not started | |
 | 5 | Not started | |
 
-### Known limitations (Phase 1)
-- History retrieval is BM25 keyword search — fine for 6 documents, will be compared against embeddings in Phase 2.
+### Known limitations
+- "Reranking" is Reciprocal Rank Fusion of BM25 and embedding ranks, not a cross-encoder: Ollama has no rerank API and a 6-doc corpus doesn't justify one. Revisit with the vector-store work in Phase 4.
 - LLM self-reported confidence is not calibrated; Phase 3 will measure calibration against ground truth.
 - Demo-service faults are simulated in-process (e.g. disk full raises `Errno 28` without filling a disk).
