@@ -16,7 +16,7 @@ class Settings(BaseSettings):
     ollama_model: str = "qwen2.5:7b"
     ollama_base_url: str = "http://localhost:11434"
     ollama_num_ctx: int = 8192
-    bedrock_model_id: str = "anthropic.claude-3-5-haiku-20241022-v1:0"
+    bedrock_model_id: str = ""  # model or inference-profile ID enabled in your account/region
     aws_region: str = "us-east-1"
     llm_temperature: float = 0.0
     retrieval: Literal["hybrid", "bm25"] = "hybrid"
@@ -34,6 +34,15 @@ class Settings(BaseSettings):
     skills_dir: Path = ROOT / "skills"
     postmortems_dir: Path = ROOT / "data" / "postmortems"
     log_level: str = "INFO"
+
+    # AWS (Phase 4). Defaults keep everything local; flip these on ECS.
+    sources: Literal["local", "cloudwatch"] = "local"
+    cw_log_group: str = "/rootsense/orders"
+    cw_metric_namespace: str = "RootSense"
+    checkpointer: Literal["memory", "dynamodb"] = "memory"
+    dynamodb_table: str = "rootsense-checkpoints"
+    approval: Literal["cli", "sns"] = "cli"
+    sns_topic_arn: str = ""
 
 
 @lru_cache

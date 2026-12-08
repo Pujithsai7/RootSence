@@ -40,8 +40,8 @@
 |---|---|---|
 | 1 | Done | First real Ollama run (Windows) exposed a wrong skill choice, a Windows encoding crash and a misleading metric; fixed in PR #4. |
 | 2 | Done | Hybrid retrieval (BM25 + Ollama embeddings, RRF, BM25 fallback), LangSmith tracing via env + local `reports/<id>.trace.json`, live token streaming in the CLI. BM25 vs hybrid is compared on the dev split in Phase 3. |
-| 3 | In review | 20 scenarios (8 dev / 12 test), single-call baseline, `make eval` harness (starts its own service, writes results.jsonl + summary.md). No numbers yet: the first real Ollama run fills the README table. |
-| 4 | Not started | |
+| 3 | Done (awaiting first real numbers) | 20 scenarios (8 dev / 12 test), single-call baseline, `make eval` harness (starts its own service, writes results.jsonl + summary.md). No numbers yet: the first real Ollama run fills the README table. |
+| 4 | In review | **Untested on real AWS.** CDK stack synthesizes; CloudWatch sources, DynamoDB checkpointer, SNS approval + `resume`, EMF metrics, Bedrock provider unit-tested with fakes. See `docs/AWS.md` and `docs/vector-store-costs.md`. |
 | 5 | Not started | |
 
 ### Known limitations

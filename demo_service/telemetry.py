@@ -12,6 +12,9 @@ from pathlib import Path
 
 SERVICE = "orders"
 DATA_DIR = Path(os.environ.get("DEMO_DATA_DIR", "var"))
+# On ECS: also print to stdout. The awslogs driver ships logs to CloudWatch Logs, and the metric lines use
+# Embedded Metric Format, which CloudWatch turns into metrics with no agent and no PutMetricData calls.
+STDOUT = os.environ.get("DEMO_STDOUT") == "1"
 _lock = threading.Lock()
 
 
@@ -27,9 +30,30 @@ def _append(path: Path, record: dict) -> None:
 
 def emit(level: str, logger: str, message: str, **fields) -> None:
     """Write one structured log line. Logger names mimic the real libraries that would log these errors."""
-    _append(
-        DATA_DIR / "logs" / f"{SERVICE}.jsonl",
-        {"ts": _now(), "service": SERVICE, "level": level, "logger": logger, "message": message, **fields},
+    record = {"ts": _now(), "service": SERVICE, "level": level, "logger": logger, "message": message, **fields}
+    _append(DATA_DIR / "logs" / f"{SERVICE}.jsonl", record)
+    if STDOUT:
+        print(json.dumps(record), flush=True)
+
+
+def emf(point: dict, namespace: str = "RootSense") -> str:
+    """CloudWatch Embedded Metric Format line for one snapshot (1 s storage resolution)."""
+    values = {k: v for k, v in point.items() if k not in ("ts", "service")}
+    return json.dumps(
+        {
+            "_aws": {
+                "Timestamp": int(datetime.fromisoformat(point["ts"]).timestamp() * 1000),
+                "CloudWatchMetrics": [
+                    {
+                        "Namespace": namespace,
+                        "Dimensions": [["Service"]],
+                        "Metrics": [{"Name": k, "StorageResolution": 1} for k in values],
+                    }
+                ],
+            },
+            "Service": point["service"],
+            **values,
+        }
     )
 
 
@@ -69,6 +93,8 @@ class Metrics:
         if dep:
             point["dependency_latency_ms"] = round(statistics.fmean(dep), 1)
         _append(DATA_DIR / "metrics" / f"{SERVICE}.jsonl", point)
+        if STDOUT:
+            print(emf(point), flush=True)
 
 
 def monotonic_ms() -> float:

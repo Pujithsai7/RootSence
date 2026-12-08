@@ -27,11 +27,18 @@ class Deps:
 
     @classmethod
     def from_settings(cls, settings: Settings) -> Deps:
+        if settings.sources == "cloudwatch":
+            from rootsense.sources.cloudwatch import CloudWatchLogSource, CloudWatchMetricSource
+
+            logs: LogSource = CloudWatchLogSource(settings.cw_log_group, settings.aws_region)
+            metrics: MetricSource = CloudWatchMetricSource(settings.cw_metric_namespace, settings.aws_region)
+        else:
+            logs, metrics = LocalLogSource(settings.log_dir), LocalMetricSource(settings.metrics_dir)
         return cls(
             settings=settings,
             llm=get_llm(settings),
-            logs=LocalLogSource(settings.log_dir),
-            metrics=LocalMetricSource(settings.metrics_dir),
+            logs=logs,
+            metrics=metrics,
             history=LocalHistorySource(settings.postmortems_dir, get_embeddings(settings)),
             skills=load_skills(settings.skills_dir),
             actions=HttpActionRunner(settings.service_base_url),
