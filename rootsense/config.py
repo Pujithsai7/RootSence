@@ -1,0 +1,38 @@
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    llm_provider: Literal["ollama", "bedrock"] = "ollama"
+    ollama_model: str = "qwen2.5:7b"
+    ollama_base_url: str = "http://localhost:11434"
+    bedrock_model_id: str = "anthropic.claude-3-5-haiku-20241022-v1:0"
+    aws_region: str = "us-east-1"
+    llm_temperature: float = 0.0
+
+    confidence_threshold: float = 0.6
+    max_rca_iterations: int = 2  # total root-cause passes (1 initial + 1 refinement)
+    verify_attempts: int = 10  # health checks after executing actions
+    verify_interval_s: float = 1.0
+
+    service_base_url: str = "http://localhost:8080"
+    log_dir: Path = ROOT / "var" / "logs"
+    metrics_dir: Path = ROOT / "var" / "metrics"
+    reports_dir: Path = ROOT / "reports"
+    skills_dir: Path = ROOT / "skills"
+    postmortems_dir: Path = ROOT / "data" / "postmortems"
+    log_level: str = "INFO"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
