@@ -1,0 +1,55 @@
+# Ground truth for evaluation. Phase 1 ships 6 scenarios; Phase 3 grows this to ~20 with a dev/test split.
+# `expected_category` / `expected_skill` are NEVER visible to the copilot — only the alert and telemetry are.
+defaults:
+  baseline_seconds: 30
+  fault_seconds: 25
+  rps: 20
+
+scenarios:
+  - name: db_pool_exhaustion
+    split: dev
+    fault: db_pool_exhaustion
+    red_herrings: []
+    alert: {name: OrdersHighErrorRate, metric: error_rate, threshold: 0.05}
+    expected_category: db_pool_exhaustion
+    expected_skill: db-pool-exhaustion
+
+  - name: slow_dependency_with_deploy
+    split: dev
+    fault: slow_dependency
+    red_herrings: [deploy]   # a harmless release lands just before the dependency slows down
+    alert: {name: OrdersHighLatency, metric: latency_p95_ms, threshold: 800}
+    expected_category: slow_dependency
+    expected_skill: slow-downstream-dependency
+
+  - name: memory_leak
+    split: dev
+    fault: memory_leak
+    red_herrings: []
+    alert: {name: OrdersHighMemory, metric: memory_rss_mb, threshold: 300}
+    expected_category: memory_leak
+    expected_skill: memory-leak
+
+  - name: bad_config_deploy
+    split: test
+    fault: bad_config_deploy
+    red_herrings: []
+    alert: {name: OrdersHighErrorRate, metric: error_rate, threshold: 0.05}
+    expected_category: bad_config_deploy
+    expected_skill: bad-config-deploy
+
+  - name: disk_full
+    split: test
+    fault: disk_full
+    red_herrings: []
+    alert: {name: OrdersHighErrorRate, metric: error_rate, threshold: 0.05}
+    expected_category: disk_full
+    expected_skill: disk-full
+
+  - name: cache_outage_with_disk_warning
+    split: test
+    fault: cache_outage
+    red_herrings: [disk_warning]   # disk at 83% logs warnings, but it is not the cause
+    alert: {name: OrdersHighLatency, metric: latency_p95_ms, threshold: 120}
+    expected_category: cache_outage
+    expected_skill: cache-outage
