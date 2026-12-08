@@ -13,9 +13,9 @@ See `docs/PLAN.md` for phases and current status.
 ## Stack
 
 - Python 3.11+, LangGraph (orchestration), langchain-core, Pydantic v2, pydantic-settings
-- LLM provider switch via `LLM_PROVIDER`: `ollama` (default, `qwen2.5:7b`), `openai_compat` (Groq/OpenRouter free tiers) or `bedrock` (Phase 4)
+- LLM provider switch via `LLM_PROVIDER`: `ollama` (default, `qwen2.5:7b`), `openai_compat` (Groq/OpenRouter free tiers) or `bedrock` (in code, not deployed)
 - FastAPI demo `orders` service that we break on purpose (`demo_service/`)
-- pytest, ruff; GitHub Actions in Phase 5; AWS CDK (Python) in Phase 4
+- pytest, ruff; GitHub Actions; AWS CDK (Python): free-tier only (Lambda, DynamoDB, S3, SNS), see `docs/AWS.md`
 
 ## Layout
 
@@ -32,6 +32,8 @@ rootsense/            the copilot package
   analysis/           deterministic analysis: log signatures, metric anomalies, BM25
   skills.py           SKILL.md loader / registry (progressive disclosure)
   actions.py          action registry (allowlisted actions -> admin endpoints) + runner
+  archive.py          S3 report + DynamoDB incident row (AWS only)
+  lambda_handler.py   copilot Lambda entry point (run / resume)
 skills/<name>/SKILL.md   runbook skills (YAML frontmatter + body)
 data/postmortems/        past incident write-ups for the history RAG agent
 demo_service/            FastAPI orders service, fault injection, JSON logs + metrics to files
@@ -67,6 +69,7 @@ make test        # pytest
 make lint        # ruff check + format check
 make eval SPLIT=test   # copilot vs single-call baseline over chaos scenarios -> results/<ts>/summary.md
 make e2e         # real service + scenarios + graph with a scripted LLM
+make lambda      # build infra/build/lambda for `cdk deploy` (docs/AWS.md)
 ```
 
 ## Conventions

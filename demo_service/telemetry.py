@@ -12,7 +12,7 @@ from pathlib import Path
 
 SERVICE = "orders"
 DATA_DIR = Path(os.environ.get("DEMO_DATA_DIR", "var"))
-# On ECS: also print to stdout. The awslogs driver ships logs to CloudWatch Logs, and the metric lines use
+# On Lambda: also print to stdout. Lambda ships it to CloudWatch Logs, and the metric lines use
 # Embedded Metric Format, which CloudWatch turns into metrics with no agent and no PutMetricData calls.
 STDOUT = os.environ.get("DEMO_STDOUT") == "1"
 _lock = threading.Lock()

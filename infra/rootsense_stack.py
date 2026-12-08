@@ -1,9 +1,14 @@
-"""RootSense on AWS: demo service on ECS Fargate, copilot as an on-demand ECS task, Bedrock, DynamoDB checkpoints,
-SNS approvals, and a monthly budget alarm.
+"""RootSense on AWS, free-tier services only: two Lambda functions, DynamoDB, S3, SNS, CloudWatch, a budget.
 
-Cost choices (portfolio account): public subnets with no NAT gateway (~$32/month saved), no load balancer
-(the copilot reaches the service via Cloud Map DNS inside the VPC), 0.25 vCPU tasks, on-demand DynamoDB,
-1-week log retention, and every stateful resource set to DESTROY so `cdk destroy` leaves nothing behind.
+- `orders` Lambda + Function URL: the demo service we break on purpose. Logs and EMF metrics go to
+  /rootsense/orders; fault state is one DynamoDB item, so every Lambda instance sees the same faults.
+- `copilot` Lambda: investigates an alert, publishes the plan to SNS, checkpoints to DynamoDB, and stops.
+  A second invocation with an approval resumes it; reports go to S3 and a summary row to DynamoDB.
+
+Deliberately absent: VPC, NAT gateway, load balancer, ECS, Bedrock, OpenSearch, Secrets Manager. DynamoDB uses
+provisioned capacity (11 of the 25 RCU/WCU the Always Free tier covers). Everything is RemovalPolicy.DESTROY,
+so `cdk destroy` leaves nothing behind. Secrets come in as NoEcho CloudFormation parameters, never in the
+template or the repo.
 """
 
 from __future__ import annotations
@@ -13,125 +18,138 @@ from pathlib import Path
 import aws_cdk as cdk
 from aws_cdk import aws_budgets as budgets
 from aws_cdk import aws_dynamodb as ddb
-from aws_cdk import aws_ec2 as ec2
-from aws_cdk import aws_ecs as ecs
 from aws_cdk import aws_iam as iam
+from aws_cdk import aws_lambda as lambda_
 from aws_cdk import aws_logs as logs
-from aws_cdk import aws_servicediscovery as sd
+from aws_cdk import aws_s3 as s3
 from aws_cdk import aws_sns as sns
 from aws_cdk import aws_sns_subscriptions as subs
 from constructs import Construct
 
-REPO_ROOT = str(Path(__file__).resolve().parent.parent)
-NAMESPACE = "rootsense.local"
+BUNDLE = Path(__file__).resolve().parent / "build" / "lambda"
+RUNTIME = lambda_.Runtime.PYTHON_3_12  # keep in step with PYTHON_VERSION in scripts/build_lambda.py
 
 
 class RootSenseStack(cdk.Stack):
-    def __init__(self, scope: Construct, cid: str, alert_email: str, budget_usd: float, **kw) -> None:
+    def __init__(
+        self,
+        scope: Construct,
+        cid: str,
+        alert_email: str,
+        budget_usd: float,
+        llm_base_url: str,
+        llm_model: str,
+        **kw,
+    ) -> None:
         super().__init__(scope, cid, **kw)
+        if not (BUNDLE / "rootsense").is_dir():
+            raise SystemExit(f"{BUNDLE} is missing: run `python scripts/build_lambda.py` first")
         destroy = cdk.RemovalPolicy.DESTROY
+        week = logs.RetentionDays.ONE_WEEK
 
-        vpc = ec2.Vpc(
-            self,
-            "Vpc",
-            max_azs=2,
-            nat_gateways=0,
-            subnet_configuration=[ec2.SubnetConfiguration(name="public", subnet_type=ec2.SubnetType.PUBLIC)],
-        )
-        cluster = ecs.Cluster(
-            self,
-            "Cluster",
-            vpc=vpc,
-            default_cloud_map_namespace=ecs.CloudMapNamespaceOptions(
-                name=NAMESPACE, type=sd.NamespaceType.DNS_PRIVATE, vpc=vpc
-            ),
-        )
-        sg = ec2.SecurityGroup(self, "TasksSg", vpc=vpc, description="RootSense tasks")
-        sg.add_ingress_rule(sg, ec2.Port.tcp(8080), "copilot -> orders admin API, inside the VPC only")
+        llm_key = cdk.CfnParameter(self, "LlmApiKey", type="String", no_echo=True, default="",
+                                   description="API key for the OpenAI-compatible LLM endpoint")  # fmt: skip
+        admin_token = cdk.CfnParameter(self, "AdminToken", type="String", no_echo=True, min_length=16,
+                                       description="Shared secret for the demo service's /admin/* API")  # fmt: skip
 
-        log_group = logs.LogGroup(
+        def table(name: str, pk: str, sk: str | None, capacity: int, **extra) -> ddb.Table:
+            return ddb.Table(
+                self,
+                name,
+                partition_key=ddb.Attribute(name=pk, type=ddb.AttributeType.STRING),
+                sort_key=ddb.Attribute(name=sk, type=ddb.AttributeType.STRING) if sk else None,
+                billing_mode=ddb.BillingMode.PROVISIONED,
+                read_capacity=capacity,
+                write_capacity=capacity,
+                removal_policy=destroy,
+                **extra,
+            )
+
+        # LangGraph checkpoints (schema from langgraph-checkpoint-aws), so an approval can come hours later.
+        checkpoints = table("Checkpoints", "PK", "SK", 5, time_to_live_attribute="ttl")
+        incidents = table("Incidents", "incident_id", None, 1)
+        service_state = table("ServiceState", "service", None, 5)
+
+        reports = s3.Bucket(
             self,
-            "OrdersLogs",
-            log_group_name="/rootsense/orders",
-            retention=logs.RetentionDays.ONE_WEEK,
+            "Reports",
+            block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
+            encryption=s3.BucketEncryption.S3_MANAGED,
+            enforce_ssl=True,
+            lifecycle_rules=[s3.LifecycleRule(expiration=cdk.Duration.days(30))],
             removal_policy=destroy,
-        )
-        table = ddb.Table(
-            self,
-            "Checkpoints",
-            partition_key=ddb.Attribute(name="PK", type=ddb.AttributeType.STRING),
-            sort_key=ddb.Attribute(name="SK", type=ddb.AttributeType.STRING),
-            billing_mode=ddb.BillingMode.PAY_PER_REQUEST,
-            time_to_live_attribute="ttl",
-            removal_policy=destroy,
+            auto_delete_objects=True,
         )
         topic = sns.Topic(self, "Approvals", display_name="RootSense approvals")
         if alert_email:
             topic.add_subscription(subs.EmailSubscription(alert_email))
 
-        image = ecs.ContainerImage.from_asset(REPO_ROOT)
+        code = lambda_.Code.from_asset(str(BUNDLE))
 
-        # --- demo orders service (always on) ---
-        svc_task = ecs.FargateTaskDefinition(self, "OrdersTask", cpu=256, memory_limit_mib=512)
-        svc_task.add_container(
-            "orders",
-            image=image,
-            port_mappings=[ecs.PortMapping(container_port=8080)],
-            environment={"DEMO_STDOUT": "1"},
-            logging=ecs.LogDrivers.aws_logs(stream_prefix="orders", log_group=log_group),
+        # --- demo orders service ---
+        orders_logs = logs.LogGroup(
+            self, "OrdersLogs", log_group_name="/rootsense/orders", retention=week, removal_policy=destroy
         )
-        ecs.FargateService(
+        orders = lambda_.Function(
             self,
-            "OrdersService",
-            cluster=cluster,
-            task_definition=svc_task,
-            desired_count=1,
-            min_healthy_percent=0,  # one task; a brief gap on redeploy is fine for a demo
-            circuit_breaker=ecs.DeploymentCircuitBreaker(rollback=True),
-            assign_public_ip=True,  # needed to pull the image without a NAT gateway
-            security_groups=[sg],
-            cloud_map_options=ecs.CloudMapOptions(name="orders"),
-        )
-
-        # --- copilot (on-demand task: run / resume) ---
-        copilot_task = ecs.FargateTaskDefinition(self, "CopilotTask", cpu=256, memory_limit_mib=1024)
-        copilot_task.add_container(
-            "copilot",
-            image=image,
-            command=["python", "-m", "rootsense.cli", "run", "--no-stream"],
+            "Orders",
+            runtime=RUNTIME,
+            code=code,
+            handler="demo_service.lambda_handler.handler",
+            memory_size=256,
+            timeout=cdk.Duration.seconds(15),
+            log_group=orders_logs,
             environment={
-                "LLM_PROVIDER": "bedrock",
-                "BEDROCK_MODEL_ID": "",  # set at run time with --overrides, or edit here
-                "AWS_REGION": self.region,
+                "DEMO_STDOUT": "1",
+                "DEMO_PER_REQUEST_METRICS": "1",
+                "DEMO_DATA_DIR": "/tmp/orders",
+                "DEMO_STATE_TABLE": service_state.table_name,
+                "ADMIN_TOKEN": admin_token.value_as_string,
+            },
+        )
+        service_state.grant_read_write_data(orders)
+        # Public URL: the load generator runs on your machine. /admin/* requires the AdminToken header.
+        orders_url = orders.add_function_url(auth_type=lambda_.FunctionUrlAuthType.NONE)
+
+        # --- copilot ---
+        copilot = lambda_.Function(
+            self,
+            "Copilot",
+            runtime=RUNTIME,
+            code=code,
+            handler="rootsense.lambda_handler.handler",
+            memory_size=1024,
+            timeout=cdk.Duration.minutes(10),  # free-tier LLM endpoints can be slow and rate-limited
+            log_group=logs.LogGroup(self, "CopilotLogs", retention=week, removal_policy=destroy),
+            environment={
+                "LLM_PROVIDER": "openai_compat",
+                "OPENAI_BASE_URL": llm_base_url,
+                "OPENAI_MODEL": llm_model,
+                "OPENAI_API_KEY": llm_key.value_as_string,
+                "RETRIEVAL": "bm25",  # no embedding model on Lambda
                 "SOURCES": "cloudwatch",
-                "CW_LOG_GROUP": log_group.log_group_name,
+                "CW_LOG_GROUP": orders_logs.log_group_name,
                 "CW_METRIC_NAMESPACE": "RootSense",
                 "CHECKPOINTER": "dynamodb",
-                "DYNAMODB_TABLE": table.table_name,
+                "DYNAMODB_TABLE": checkpoints.table_name,
                 "APPROVAL": "sns",
                 "SNS_TOPIC_ARN": topic.topic_arn,
-                "SERVICE_BASE_URL": f"http://orders.{NAMESPACE}:8080",
+                "SERVICE_BASE_URL": orders_url.url,
+                "ADMIN_TOKEN": admin_token.value_as_string,
+                "REPORTS_BUCKET": reports.bucket_name,
+                "INCIDENTS_TABLE": incidents.table_name,
+                "REPORTS_DIR": "/tmp/reports",
             },
-            logging=ecs.LogDrivers.aws_logs(stream_prefix="copilot", log_retention=logs.RetentionDays.ONE_WEEK),
         )
-        role = copilot_task.task_role
-        log_group.grant_read(role)
-        table.grant_read_write_data(role)
-        topic.grant_publish(role)
-        role.add_to_principal_policy(iam.PolicyStatement(actions=["cloudwatch:GetMetricData"], resources=["*"]))
-        role.add_to_principal_policy(
-            iam.PolicyStatement(
-                actions=[
-                    "bedrock:InvokeModel",
-                    "bedrock:InvokeModelWithResponseStream",
-                    "bedrock:Converse",
-                    "bedrock:ConverseStream",
-                ],
-                resources=["*"],  # shortcut: scope to the chosen model / inference-profile ARN once picked
-            )
-        )
+        orders_logs.grant_read(copilot)
+        checkpoints.grant_read_write_data(copilot)
+        incidents.grant_write_data(copilot)
+        reports.grant_put(copilot)
+        topic.grant_publish(copilot)
+        # GetMetricData has no resource-level permissions.
+        copilot.add_to_role_policy(iam.PolicyStatement(actions=["cloudwatch:GetMetricData"], resources=["*"]))
 
-        # --- budget alarm (account-wide monthly cost) ---
+        # --- budget alarm (account-wide monthly cost; the first two budgets are free) ---
         if alert_email:
             subscriber = budgets.CfnBudget.SubscriberProperty(subscription_type="EMAIL", address=alert_email)
             budgets.CfnBudget(
@@ -151,16 +169,15 @@ class RootSenseStack(cdk.Stack):
                         ),
                         subscribers=[subscriber],
                     )
-                    for kind, pct in (("ACTUAL", 50), ("ACTUAL", 80), ("FORECASTED", 100))
+                    for kind, pct in (("ACTUAL", 1), ("ACTUAL", 50), ("FORECASTED", 100))
                 ],
             )
 
         for name, value in {
-            "ClusterName": cluster.cluster_name,
-            "CopilotTaskDef": copilot_task.task_definition_arn,
-            "Subnets": ",".join(s.subnet_id for s in vpc.public_subnets),
-            "SecurityGroup": sg.security_group_id,
+            "OrdersUrl": orders_url.url,
+            "CopilotFunction": copilot.function_name,
+            "ReportsBucket": reports.bucket_name,
+            "IncidentsTable": incidents.table_name,
             "ApprovalTopic": topic.topic_arn,
-            "CheckpointTable": table.table_name,
         }.items():
             cdk.CfnOutput(self, name, value=value)

@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hmac
+import os
 import random
 import uuid
 from collections.abc import AsyncIterator
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -19,21 +21,27 @@ from demo_service.faults import FAULTS, RED_HERRINGS, RequestFailed, ServiceStat
 from demo_service.telemetry import Metrics, emit, monotonic_ms
 
 FLUSH_INTERVAL_S = 1.0
+# On Lambda: one snapshot per request (instances freeze between requests, so a background loop can't run) and
+# fault state shared through DynamoDB (each concurrent instance has its own memory). See demo_service/lambda_handler.
+PER_REQUEST_METRICS = os.environ.get("DEMO_PER_REQUEST_METRICS") == "1"
+ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")  # required on /admin/* when set (public Lambda Function URL)
 state = ServiceState()
 metrics = Metrics()
+store = None  # optional shared-state store with load() -> ServiceState and save(ServiceState)
+
+
+def _gauges() -> dict[str, float]:
+    return {
+        "memory_rss_mb": round(180 + state.leaked_mb + random.uniform(-3, 3), 1),
+        "disk_used_pct": state.disk_used_pct,
+        "db_pool_in_use": min(state.pool_size, state.pool_stuck + state.in_flight_db),
+    }
 
 
 async def _flush_loop() -> None:
     while True:
         await asyncio.sleep(FLUSH_INTERVAL_S)
-        metrics.flush(
-            {
-                "memory_rss_mb": round(180 + state.leaked_mb + random.uniform(-3, 3), 1),
-                "disk_used_pct": state.disk_used_pct,
-                "db_pool_in_use": min(state.pool_size, state.pool_stuck + state.in_flight_db),
-            },
-            FLUSH_INTERVAL_S,
-        )
+        metrics.flush(_gauges(), FLUSH_INTERVAL_S)
 
 
 @contextlib.asynccontextmanager
@@ -45,6 +53,23 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="orders", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def _admin_auth_and_shared_state(request: Request, call_next):
+    global state
+    admin = request.url.path.startswith("/admin")
+    if admin and ADMIN_TOKEN and not hmac.compare_digest(request.headers.get("x-admin-token", ""), ADMIN_TOKEN):
+        return JSONResponse({"error": "forbidden"}, status_code=403)
+    if store is None:
+        return await call_next(request)
+    state = store.load()
+    response = await call_next(request)
+    # shortcut: last write wins, so a request saving leak growth can undo a concurrent admin call. Fine for a
+    # demo (the copilot's fixes run after the load stops); use conditional writes if load and admin overlap.
+    if (admin and request.method != "GET") or state.leaking:
+        store.save(state)
+    return response
 
 
 async def _handle(method: str, path: str, work) -> JSONResponse:
@@ -59,6 +84,8 @@ async def _handle(method: str, path: str, work) -> JSONResponse:
         body, status = {"error": e.detail}, e.status_code
     latency = monotonic_ms() - start
     metrics.record_request(latency, status >= 500)
+    if PER_REQUEST_METRICS:
+        metrics.flush(_gauges(), FLUSH_INTERVAL_S)  # rps=1 per request; CloudWatch sums it per period
     if random.random() < 0.01:
         emit("WARNING", "py.warnings", "DeprecationWarning: datetime.datetime.utcnow() is deprecated")
     emit("INFO", "uvicorn.access", f"{method} {path} {status} {latency:.0f}ms", status=status)

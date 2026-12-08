@@ -3,11 +3,14 @@ S ?= db_pool_exhaustion
 ALERT ?= var/alert.json
 SPLIT ?= test
 
-.PHONY: install service scenario run eval test e2e lint fmt
+.PHONY: install service scenario run eval test e2e lint fmt lambda
 
 install:
 	@command -v uv >/dev/null && (uv venv -p 3.11 .venv && uv pip install -p .venv -e ".[dev]") \
 	  || (python3 -m venv .venv && .venv/bin/pip install -e ".[dev]")
+
+lambda:  ## build the Lambda bundle for the CDK stack (infra/build/lambda); see docs/AWS.md
+	$(PY) scripts/build_lambda.py
 
 service:  ## run the demo orders service on :8080
 	$(PY) -m uvicorn demo_service.app:app --port 8080 --log-level warning
