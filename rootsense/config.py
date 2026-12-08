@@ -12,12 +12,17 @@ ROOT = Path(__file__).resolve().parent.parent
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    llm_provider: Literal["ollama", "bedrock"] = "ollama"
+    llm_provider: Literal["ollama", "bedrock", "openai_compat"] = "ollama"
     ollama_model: str = "qwen2.5:7b"
     ollama_base_url: str = "http://localhost:11434"
     ollama_num_ctx: int = 8192
     bedrock_model_id: str = ""  # model or inference-profile ID enabled in your account/region
     aws_region: str = "us-east-1"
+    # Any OpenAI-compatible endpoint (Groq, OpenRouter, Together, vLLM...). Key comes from env/.env only.
+    openai_base_url: str = "https://openrouter.ai/api/v1"
+    openai_api_key: str = ""
+    openai_model: str = "google/gemma-4-26b-a4b-it:free"  # open weights, tool calling
+    llm_max_retries: int = 6  # SDK retries 429/5xx with exponential backoff (honours Retry-After)
     llm_temperature: float = 0.0
     retrieval: Literal["hybrid", "bm25"] = "hybrid"
     ollama_embed_model: str = "nomic-embed-text"

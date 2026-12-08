@@ -13,7 +13,7 @@ See `docs/PLAN.md` for phases and current status.
 ## Stack
 
 - Python 3.11+, LangGraph (orchestration), langchain-core, Pydantic v2, pydantic-settings
-- LLM provider switch via `LLM_PROVIDER`: `ollama` (default, `qwen2.5:7b`) or `bedrock` (Phase 4)
+- LLM provider switch via `LLM_PROVIDER`: `ollama` (default, `qwen2.5:7b`), `openai_compat` (Groq/OpenRouter free tiers) or `bedrock` (Phase 4)
 - FastAPI demo `orders` service that we break on purpose (`demo_service/`)
 - pytest, ruff; GitHub Actions in Phase 5; AWS CDK (Python) in Phase 4
 

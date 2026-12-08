@@ -45,7 +45,34 @@ def get_llm(settings: Settings) -> BaseChatModel:
             region_name=settings.aws_region,
             temperature=settings.llm_temperature,
         )
+    if settings.llm_provider == "openai_compat":
+        if not settings.openai_api_key:
+            raise LLMError("Set OPENAI_API_KEY (your Groq / OpenRouter key) in .env or the environment")
+        return _compat_chat(settings)
     raise LLMError(f"Unknown LLM_PROVIDER {settings.llm_provider!r}")
+
+
+def _compat_chat(settings: Settings) -> BaseChatModel:
+    from langchain_openai import ChatOpenAI
+
+    class CompatChatOpenAI(ChatOpenAI):
+        # Many hosted open-weight models support tool calling but not OpenAI's json_schema response format.
+        def with_structured_output(self, schema: Any, *, method: str = "function_calling", **kwargs: Any) -> Any:
+            return super().with_structured_output(schema, method=method, **kwargs)
+
+    return CompatChatOpenAI(
+        model=settings.openai_model,
+        base_url=settings.openai_base_url,
+        api_key=settings.openai_api_key,
+        temperature=settings.llm_temperature,
+        max_retries=settings.llm_max_retries,
+    )
+
+
+def model_name(settings: Settings) -> str:
+    return {"ollama": settings.ollama_model, "bedrock": settings.bedrock_model_id}.get(
+        settings.llm_provider, settings.openai_model
+    )
 
 
 def get_embeddings(settings: Settings) -> Embeddings | None:

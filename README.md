@@ -72,7 +72,15 @@ make e2e                           # real service + scenarios + graph with a scr
 Scenarios: `db_pool_exhaustion`, `slow_dependency_with_deploy`, `memory_leak`, `bad_config_deploy`, `disk_full`,
 `cache_outage_with_disk_warning` (see `chaos/scenarios.yaml`). Reports are written to `reports/` with a
 `<id>.trace.json` (per-node timings, token usage). The CLI streams the root-cause and remediation LLM output live
-(`--no-stream` to hide). For LangSmith tracing, set `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` (see `.env.example`).
+(`--no-stream` to hide).
+
+**No GPU? Use a free hosted open-weight model.** Set `LLM_PROVIDER=openai_compat`, `OPENAI_BASE_URL`,
+`OPENAI_MODEL` and `OPENAI_API_KEY` in `.env` (examples for Groq and OpenRouter in `.env.example`). Rate-limit
+errors (429) are retried with exponential backoff (`LLM_MAX_RETRIES`). OpenRouter free models allow 50
+requests/day (about 10 scenarios at ~5 calls each), so start with a sample:
+`python -m rootsense.eval.harness --split test --limit 3`. History retrieval uses BM25 only on this provider.
+
+For LangSmith tracing, set `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` (see `.env.example`).
 
 ## Results
 

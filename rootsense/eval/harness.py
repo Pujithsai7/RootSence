@@ -32,6 +32,7 @@ from rootsense.config import ROOT, get_settings
 from rootsense.deps import Deps
 from rootsense.eval.baseline import run_baseline
 from rootsense.graph import build_graph
+from rootsense.llm import model_name
 from rootsense.skills import load_skills
 from rootsense.state import Alert
 
@@ -108,7 +109,7 @@ def summarize(rows: list[dict], model: str) -> str:
             out += [f"Errors: {', '.join(r['scenario'] for r in errors)}", ""]
     out += [
         "Time-to-diagnosis = graph start until the final root-cause pass (multi-agent) / the single call "
-        "(baseline). Tokens are as reported by the provider (local Ollama: $0).",
+        "(baseline). Tokens are as reported by the provider (local Ollama and free hosted tiers: $0).",
     ]
     return "\n".join(out) + "\n"
 
@@ -182,12 +183,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--scenarios", nargs="*", help="explicit scenario names (overrides --split)")
     p.add_argument("--port", type=int, default=8090)
     p.add_argument("--fast", action="store_true", help="shorter traffic phases (20 s baseline, 12 s fault)")
+    p.add_argument("--limit", type=int, help="run only the first N selected scenarios (small free-tier sample)")
     p.add_argument("--out", type=Path, default=ROOT / "results")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
-    scenarios = select(args.split, args.scenarios)
+    scenarios = select(args.split, args.scenarios)[: args.limit]
     run_dir = args.out / datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     data_dir = run_dir / "telemetry"
     run_dir.mkdir(parents=True)
@@ -196,7 +198,7 @@ def main(argv: list[str] | None = None) -> int:
         update={"log_dir": data_dir / "logs", "metrics_dir": data_dir / "metrics", "service_base_url": url}
     )
     skills = load_skills(settings.skills_dir)
-    model = settings.ollama_model if settings.llm_provider == "ollama" else settings.bedrock_model_id
+    model = model_name(settings)
 
     proc = start_service(args.port, data_dir)
     rows = []
