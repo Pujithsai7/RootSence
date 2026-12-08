@@ -58,10 +58,11 @@ class ActionRunner(Protocol):
 
 
 class HttpActionRunner:
-    """Calls the demo service admin API. In Phase 4 the same interface can front ECS / SSM actions."""
+    """Calls the demo service admin API."""
 
-    def __init__(self, base_url: str, timeout: float = 10.0) -> None:
-        self.client = httpx.Client(base_url=base_url, timeout=timeout)
+    def __init__(self, base_url: str, timeout: float = 10.0, admin_token: str = "") -> None:
+        headers = {"x-admin-token": admin_token} if admin_token else {}
+        self.client = httpx.Client(base_url=base_url, timeout=timeout, headers=headers)
 
     def run(self, name: str, params: dict[str, Any]) -> tuple[bool, str]:
         spec = ACTIONS[name]

@@ -40,7 +40,7 @@ class Settings(BaseSettings):
     postmortems_dir: Path = ROOT / "data" / "postmortems"
     log_level: str = "INFO"
 
-    # AWS (Phase 4). Defaults keep everything local; flip these on ECS.
+    # AWS. Defaults keep everything local; the CDK stack sets these on the copilot Lambda.
     sources: Literal["local", "cloudwatch"] = "local"
     cw_log_group: str = "/rootsense/orders"
     cw_metric_namespace: str = "RootSense"
@@ -48,6 +48,9 @@ class Settings(BaseSettings):
     dynamodb_table: str = "rootsense-checkpoints"
     approval: Literal["cli", "sns"] = "cli"
     sns_topic_arn: str = ""
+    admin_token: str = ""  # sent as x-admin-token to the demo service's /admin/* API when set
+    reports_bucket: str = ""  # when set, reports also go to S3 and an incident record to DynamoDB
+    incidents_table: str = ""
 
 
 @lru_cache

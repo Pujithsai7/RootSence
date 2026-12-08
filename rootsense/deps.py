@@ -41,5 +41,5 @@ class Deps:
             metrics=metrics,
             history=LocalHistorySource(settings.postmortems_dir, get_embeddings(settings)),
             skills=load_skills(settings.skills_dir),
-            actions=HttpActionRunner(settings.service_base_url),
+            actions=HttpActionRunner(settings.service_base_url, admin_token=settings.admin_token),
         )

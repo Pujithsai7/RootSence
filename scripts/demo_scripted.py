@@ -5,6 +5,7 @@ the graph, the approval prompt, the admin-API fix and the health check. The LLM'
 for the slow-dependency scenario, so this shows the plumbing, NOT diagnostic quality (that is `make eval`).
 
     python scripts/demo_scripted.py --alert var/alert.json
+    python scripts/demo_scripted.py resume <incident_id> --approve   # with CHECKPOINTER=dynamodb
 """
 
 from __future__ import annotations
@@ -59,4 +60,5 @@ if __name__ == "__main__":
     deps.get_llm = lambda settings: ScriptedLLM()  # type: ignore[assignment]
     deps.get_embeddings = lambda settings: None  # BM25 only
     print("*** DEMO MODE: scripted LLM answers (Ollama not used) ***")
-    sys.exit(cli.main(["run", *sys.argv[1:], "--no-stream"]))
+    args = sys.argv[1:]
+    sys.exit(cli.main(args if args[:1] == ["resume"] else ["run", *args, "--no-stream"]))

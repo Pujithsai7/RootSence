@@ -96,6 +96,11 @@ def _finish(state: dict) -> int:
     }
     (settings.reports_dir / f"{incident_id}.trace.json").write_text(json.dumps(trace, indent=2), encoding="utf-8")
     print(f"\nReport written to {out} (trace: {incident_id}.trace.json)")
+    if settings.reports_bucket:
+        from rootsense.archive import archive_incident
+
+        key = archive_incident(settings, state, trace)
+        print(f"Archived to s3://{settings.reports_bucket}/{key}")
     ex = state.get("execution")
     return 0 if ex is None or ex.healthy_after else 1
 
@@ -107,10 +112,21 @@ def _graph():
     return build_graph(Deps.from_settings(settings), make_checkpointer(settings))
 
 
-def run(alert_path: Path, approver: str, auto_yes: bool, stream_tokens: bool = True, alert_json: str = "") -> int:
+def new_incident_id() -> str:
+    return f"inc-{uuid.uuid4().hex[:8]}"
+
+
+def run(
+    alert_path: Path,
+    approver: str,
+    auto_yes: bool,
+    stream_tokens: bool = True,
+    alert_json: str = "",
+    incident_id: str = "",
+) -> int:
     settings = get_settings()
     alert = Alert.model_validate_json(alert_json or alert_path.read_text(encoding="utf-8"))
-    incident_id = f"inc-{uuid.uuid4().hex[:8]}"
+    incident_id = incident_id or new_incident_id()
     graph = _graph()
     config = {"configurable": {"thread_id": incident_id}}
     print(f"RootSense investigating {alert.name} on {alert.service} ({incident_id}) with {settings.llm_provider}")
@@ -130,6 +146,12 @@ def resume(incident_id: str, approved: bool, approver: str, comment: str = "", s
     return _finish(state)
 
 
+def quiet_noisy_loggers() -> None:
+    # one INFO line per HTTP call / per checkpoint chunk write is noise (and CloudWatch ingestion on Lambda)
+    for name in ("httpx", "botocore", "langgraph_checkpoint_aws"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="rootsense")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -138,7 +160,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--approver", default=getpass.getuser())
     r.add_argument("--yes", action="store_true", help="auto-approve (demos only)")
     r.add_argument("--no-stream", action="store_true", help="hide live LLM tokens")
-    r.add_argument("--alert-json", default="", help="alert as a JSON string (e.g. ECS run-task overrides)")
+    r.add_argument("--alert-json", default="", help="alert as a JSON string instead of a file")
     rs = sub.add_parser("resume", help="approve or reject a paused incident")
     rs.add_argument("incident_id")
     decision = rs.add_mutually_exclusive_group(required=True)
@@ -148,7 +170,7 @@ def main(argv: list[str] | None = None) -> int:
     rs.add_argument("--comment", default="")
     args = parser.parse_args(argv)
     logging.basicConfig(level=get_settings().log_level, format="%(levelname)s %(name)s: %(message)s")
-    logging.getLogger("httpx").setLevel(logging.WARNING)  # one INFO line per Ollama / health call is noise
+    quiet_noisy_loggers()
     if args.cmd == "resume":
         return resume(args.incident_id, args.approve, args.approver, args.comment)
     if not args.alert_json and not args.alert.exists():

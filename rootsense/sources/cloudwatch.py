@@ -1,8 +1,8 @@
-"""CloudWatch implementations of LogSource / MetricSource (Phase 4). Untested against real AWS.
+"""CloudWatch implementations of LogSource / MetricSource.
 
-The demo service on ECS prints the same JSON log lines to stdout (awslogs driver -> log group) and its metrics
-as CloudWatch Embedded Metric Format, so records here have the same shape as the local files and no node
-changes. boto3 is imported lazily so the local path never needs it.
+The demo service on Lambda prints the same JSON log lines to stdout (shipped to the log group) and one
+Embedded Metric Format snapshot per request, so records here have the same shape as the local files and no
+node changes. boto3 is imported lazily so the local path never needs it.
 """
 
 from __future__ import annotations
@@ -21,6 +21,10 @@ def _client(service: str, region: str, client: Any) -> Any:
     import boto3
 
     return boto3.client(service, region_name=region)
+
+
+# Per-request EMF snapshots: p95 of request latencies, and rps (1 per request) summed per period. Others: mean.
+STATS = {"latency_p95_ms": "p95", "rps": "Sum"}
 
 
 def _ms(ts: datetime) -> int:
@@ -66,7 +70,7 @@ class CloudWatchMetricSource:
                         "Dimensions": [{"Name": "Service", "Value": service}],
                     },
                     "Period": self.period_s,  # high-resolution (1 s) EMF metrics allow sub-minute periods
-                    "Stat": "Average",
+                    "Stat": STATS.get(name, "Average"),
                 },
             }
             for i, name in enumerate(METRICS)
@@ -77,6 +81,8 @@ class CloudWatchMetricSource:
             page = self.client.get_metric_data(**kwargs)
             for result in page.get("MetricDataResults", []):
                 for ts, value in zip(result["Timestamps"], result["Values"], strict=True):
+                    if result["Label"] == "rps":
+                        value /= self.period_s
                     points.setdefault(ts, {"ts": ts.isoformat(), "service": service})[result["Label"]] = value
             if not page.get("NextToken"):
                 return [points[t] for t in sorted(points)]

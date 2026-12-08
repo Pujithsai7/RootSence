@@ -9,6 +9,7 @@ import argparse
 import asyncio
 import json
 import logging
+import os
 import sys
 import uuid
 from datetime import UTC, datetime
@@ -32,7 +33,13 @@ def load_scenario(name: str, path: Path = SCENARIOS) -> dict:
 
 
 def observed_value(metrics_file: Path, metric: str, since: datetime) -> float:
-    """Peak value of the alert metric during the fault phase, read from the service's metric stream."""
+    """Peak value of the alert metric during the fault phase, read from the service's metric stream.
+
+    Against a remote service (Lambda) there is no local metrics file: return 0.0 and let the caller warn.
+    shortcut: read CloudWatch instead if the alert's `observed` value starts to matter to the diagnosis.
+    """
+    if not metrics_file.exists():
+        return 0.0
     values = []
     for line in metrics_file.read_text(encoding="utf-8").splitlines():
         p = json.loads(line)
@@ -46,7 +53,9 @@ async def run(scenario: dict, url: str, out: Path, data_dir: Path) -> dict:
     # covered by healthy baseline traffic from this scenario.
     if scenario["baseline_seconds"] < scenario["fault_seconds"] + 5:
         raise ValueError("baseline_seconds must be at least fault_seconds + 5")
-    async with httpx.AsyncClient(base_url=url, timeout=10) as admin:
+    token = os.environ.get("ADMIN_TOKEN", "")  # the Lambda-hosted service requires it on /admin/*
+    headers = {"x-admin-token": token} if token else {}
+    async with httpx.AsyncClient(base_url=url, timeout=10, headers=headers) as admin:
         (await admin.delete("/admin/faults")).raise_for_status()
         log.info("baseline traffic for %ss", scenario["baseline_seconds"])
         await generate(url, scenario["rps"], scenario["baseline_seconds"])
@@ -65,8 +74,11 @@ async def run(scenario: dict, url: str, out: Path, data_dir: Path) -> dict:
 
     a = scenario["alert"]
     fired_at = datetime.now(UTC)
-    observed = observed_value(data_dir / "metrics" / "orders.jsonl", a["metric"], fault_start)
-    if observed < a["threshold"]:
+    metrics_file = data_dir / "metrics" / "orders.jsonl"
+    observed = observed_value(metrics_file, a["metric"], fault_start)
+    if not metrics_file.exists():
+        log.warning("no local metrics file (remote service): alert.observed is 0.0, not a measured value")
+    elif observed < a["threshold"]:
         log.warning(
             "%s peaked at %s, below threshold %s — alert would not have fired",
             a["metric"],
