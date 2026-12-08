@@ -19,6 +19,10 @@ METRICS = [
 ]
 
 
+# Smallest absolute change worth reporting. Relative change alone explodes on near-zero baselines.
+MIN_ABS_DELTA = {"error_rate": 0.02, "db_pool_in_use": 2, "cache_hit_rate": 0.1, "rps": 2}
+
+
 def detect_anomalies(
     window: list[MetricPoint], baseline: list[MetricPoint], z_threshold: float = 3.0, min_change: float = 0.25
 ) -> list[MetricAnomaly]:
@@ -40,7 +44,8 @@ def detect_anomalies(
         floor = max(abs(center) * 0.02, 1e-3)  # avoid division by ~0 on flat baselines
         z = (current - center) / max(std, floor)
         change = (current - center) / max(abs(center), floor)
-        if abs(z) >= z_threshold and abs(change) >= min_change:
+        big_enough = abs(current - center) >= MIN_ABS_DELTA.get(name, 0)
+        if abs(z) >= z_threshold and abs(change) >= min_change and big_enough:
             anomalies.append(
                 MetricAnomaly(
                     metric=name,

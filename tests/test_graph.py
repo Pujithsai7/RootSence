@@ -24,10 +24,11 @@ def test_pauses_for_approval_before_any_action(make_deps, alert):
     assert graph.get_state(CONFIG).next == ("approval",)
 
 
-def test_approve_executes_and_reports(make_deps, alert):
+def test_approve_executes_and_reports(make_deps, alert, caplog):
     deps, llm, runner = make_deps()
     graph, _ = _start(deps, alert)
     final = graph.invoke(Command(resume={"approved": True, "approver": "alice"}), CONFIG)
+    assert "unregistered type" not in caplog.text  # state models are allowlisted for checkpoint serde
     assert runner.ran == [("restart_service", {})]
     assert final["execution"].healthy_after
     assert (
@@ -45,7 +46,7 @@ def test_approve_executes_and_reports(make_deps, alert):
         "executor",
         "report",
     }
-    assert len(final["llm_usage"]) == 4  # log summary, rca, skill, remediation (metrics agent is LLM-free)
+    assert len(final["llm_usage"]) == 3  # log summary, rca, remediation (triage, metrics, skill routing are LLM-free)
 
 
 def test_reject_executes_nothing(make_deps, alert):

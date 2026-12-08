@@ -17,7 +17,7 @@ def _read_window(path: Path, service: str, start: datetime, end: datetime) -> li
         log.warning("source file %s does not exist", path)
         return []
     out = []
-    with path.open() as f:
+    with path.open(encoding="utf-8") as f:
         for line in f:
             try:
                 rec = json.loads(line)

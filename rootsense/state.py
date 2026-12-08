@@ -171,6 +171,11 @@ class LLMUsage(BaseModel):
     latency_ms: float = 0.0
 
 
+def state_models() -> list[str]:
+    """Names of the Pydantic models stored in IncidentState (for the checkpoint serde allowlist)."""
+    return [n for n, v in globals().items() if isinstance(v, type) and issubclass(v, BaseModel) and v is not BaseModel]
+
+
 class IncidentState(TypedDict, total=False):
     incident_id: str
     alert: Alert

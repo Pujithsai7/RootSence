@@ -96,20 +96,23 @@ def test_loop_routing(make_deps):
     assert route_after_rca({"hypothesis": high, "rca_iterations": 1}, deps) == "select_skill"
 
 
-def test_selector_falls_back_by_category_on_invented_name(make_deps):
+def test_selector_follows_diagnosed_category_not_llm(make_deps):
+    """Regression (first real Ollama run): RCA said slow_dependency, the LLM selector picked db-pool-exhaustion."""
+    responses = good_responses()
+    responses[SkillChoice] = SkillChoice(skill_name="db-pool-exhaustion", reason="wrong")
+    hyp = RootCauseHypothesis(category="slow_dependency", summary="", evidence=[], confidence=0.95)
+    deps, llm, _ = make_deps(responses)
+    out = select_skill({"hypothesis": hyp}, deps)
+    assert out["skill"].name == "slow-downstream-dependency"
+    assert "## Remediation steps" in out["skill"].body
+    assert llm.calls == []  # deterministic: no LLM call needed
+
+
+def test_selector_asks_llm_for_unknown_and_rejects_invented_names(make_deps):
     responses = good_responses()
     responses[SkillChoice] = SkillChoice(skill_name="restart-everything", reason="?")
-    deps, llm, _ = make_deps(responses)
-    out = select_skill({"hypothesis": responses[RootCauseHypothesis]}, deps)
-    assert out["skill"].name == "db-pool-exhaustion"
-    assert "## Remediation steps" in out["skill"].body
-    prompt = llm.calls[0][1][1].content
-    assert "## Remediation steps" not in prompt  # only names + descriptions were shown
-
-
-def test_selector_none_for_unknown_category(make_deps):
-    responses = good_responses()
-    responses[SkillChoice] = SkillChoice(skill_name="none", reason="no fit")
     hyp = RootCauseHypothesis(category="unknown", summary="", evidence=[], confidence=0.2)
-    deps, _, _ = make_deps(responses)
+    deps, llm, _ = make_deps(responses)
     assert select_skill({"hypothesis": hyp}, deps)["skill"] is None
+    prompt = llm.calls[0][1][1].content
+    assert "db-pool-exhaustion" in prompt and "## Remediation steps" not in prompt  # names + descriptions only

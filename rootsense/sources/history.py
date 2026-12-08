@@ -11,7 +11,7 @@ class LocalHistorySource:
     def __init__(self, postmortems_dir: Path) -> None:
         self.docs: list[tuple[str, str, str]] = []  # (doc_id, title, text)
         for path in sorted(Path(postmortems_dir).glob("*.md")):
-            text = path.read_text()
+            text = path.read_text(encoding="utf-8")
             title = next((ln.lstrip("# ").strip() for ln in text.splitlines() if ln.startswith("# ")), path.stem)
             self.docs.append((path.stem, title, text))
         self.index = BM25([tokenize(t) for _, _, t in self.docs])

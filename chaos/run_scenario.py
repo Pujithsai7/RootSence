@@ -24,7 +24,7 @@ SCENARIOS = Path(__file__).with_name("scenarios.yaml")
 
 
 def load_scenario(name: str, path: Path = SCENARIOS) -> dict:
-    data = yaml.safe_load(path.read_text())
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
     for s in data["scenarios"]:
         if s["name"] == name:
             return {**data["defaults"], **s}
@@ -34,7 +34,7 @@ def load_scenario(name: str, path: Path = SCENARIOS) -> dict:
 def observed_value(metrics_file: Path, metric: str, since: datetime) -> float:
     """Peak value of the alert metric during the fault phase, read from the service's metric stream."""
     values = []
-    for line in metrics_file.read_text().splitlines():
+    for line in metrics_file.read_text(encoding="utf-8").splitlines():
         p = json.loads(line)
         if metric in p and datetime.fromisoformat(p["ts"]) >= since:
             values.append(p[metric])
@@ -85,7 +85,7 @@ async def run(scenario: dict, url: str, out: Path, data_dir: Path) -> dict:
         "description": f"{a['metric']} above {a['threshold']} on orders",
     }
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(alert, indent=2))
+    out.write_text(json.dumps(alert, indent=2), encoding="utf-8")
     return alert
 
 

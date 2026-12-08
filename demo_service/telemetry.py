@@ -21,7 +21,7 @@ def _now() -> str:
 
 def _append(path: Path, record: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with _lock, path.open("a") as f:
+    with _lock, path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(record) + "\n")
 
 
