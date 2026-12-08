@@ -41,8 +41,8 @@
 | 1 | Done | First real Ollama run (Windows) exposed a wrong skill choice, a Windows encoding crash and a misleading metric; fixed in PR #4. |
 | 2 | Done | Hybrid retrieval (BM25 + Ollama embeddings, RRF, BM25 fallback), LangSmith tracing via env + local `reports/<id>.trace.json`, live token streaming in the CLI. BM25 vs hybrid is compared on the dev split in Phase 3. |
 | 3 | Done (awaiting first real numbers) | 20 scenarios (8 dev / 12 test), single-call baseline, `make eval` harness (starts its own service, writes results.jsonl + summary.md). No numbers yet: the first real Ollama run fills the README table. |
-| 4 | In review | **Untested on real AWS.** CDK stack synthesizes; CloudWatch sources, DynamoDB checkpointer, SNS approval + `resume`, EMF metrics, Bedrock provider unit-tested with fakes. See `docs/AWS.md` and `docs/vector-store-costs.md`. |
-| 5 | Not started | |
+| 4 | Done (untested on real AWS) | **Untested on real AWS.** CDK stack synthesizes; CloudWatch sources, DynamoDB checkpointer, SNS approval + `resume`, EMF metrics, Bedrock provider unit-tested with fakes. See `docs/AWS.md` and `docs/vector-store-costs.md`. |
+| 5 | In review | GitHub Actions CI (lint, unit, e2e, cdk synth), architecture diagram, recorded demo run in `docs/demo/` (scripted LLM). No GIF: a text transcript is easier to review and diff. |
 
 ### Known limitations
 - "Reranking" is Reciprocal Rank Fusion of BM25 and embedding ranks, not a cross-encoder: Ollama has no rerank API and a 6-doc corpus doesn't justify one. Revisit with the vector-store work in Phase 4.
