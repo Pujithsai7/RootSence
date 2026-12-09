@@ -16,6 +16,7 @@ from rootsense.state import LLMUsage
 
 log = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
+_MALFORMED_TOOL_REPLY = ("tool call validation failed", "did not call a tool")
 
 
 class LLMError(RuntimeError):
@@ -58,9 +59,14 @@ def _compat_chat(settings: Settings) -> BaseChatModel:
     except ImportError as e:  # existing venvs predate this dependency
         raise LLMError('langchain-openai is missing: re-run `pip install -e ".[dev]"` (or `make install`)') from e
 
+    default_method = settings.openai_structured_method
+
     class CompatChatOpenAI(ChatOpenAI):
-        # Many hosted open-weight models support tool calling but not OpenAI's json_schema response format.
-        def with_structured_output(self, schema: Any, *, method: str = "function_calling", **kwargs: Any) -> Any:
+        # Many hosted open-weight models support tool calling but not OpenAI's json_schema response format,
+        # so the method is configurable (OPENAI_STRUCTURED_METHOD) instead of langchain's json_schema default.
+        def with_structured_output(self, schema: Any, *, method: str = default_method, **kwargs: Any) -> Any:
+            if method == "auto":
+                method = "json_schema" if _strict_schema_ok(schema) else "function_calling"
             return super().with_structured_output(schema, method=method, **kwargs)
 
     return CompatChatOpenAI(
@@ -70,6 +76,26 @@ def _compat_chat(settings: Settings) -> BaseChatModel:
         temperature=settings.llm_temperature,
         max_retries=settings.llm_max_retries,
     )
+
+
+def _strict_schema_ok(schema: Any) -> bool:
+    """True if every object in the schema has fixed properties, which strict json_schema mode requires.
+
+    A free-form `dict[str, Any]` field (an object with no `properties`) can't be expressed in strict mode.
+    """
+    if not (isinstance(schema, type) and issubclass(schema, BaseModel)):
+        return False
+
+    def ok(node: Any) -> bool:
+        if isinstance(node, dict):
+            if node.get("type") == "object" and "properties" not in node:
+                return False
+            return all(ok(v) for v in node.values())
+        if isinstance(node, list):
+            return all(ok(v) for v in node)
+        return True
+
+    return ok(schema.model_json_schema())
 
 
 def model_name(settings: Settings) -> str:
@@ -102,7 +128,16 @@ def structured_call(
     last_error: Any = None
     for attempt in range(retries + 1):
         start = time.perf_counter()
-        out = runnable.invoke(messages)
+        try:
+            out = runnable.invoke(messages)
+        except Exception as e:
+            # Groq returns 400 when the model's reply breaks the tool contract: a tool name that wasn't offered
+            # (gpt-oss sometimes lower-cases it) or no tool call at all. That's a malformed answer: retry it.
+            if not any(m in str(e) for m in _MALFORMED_TOOL_REPLY) or attempt == retries:
+                raise
+            log.warning("%s: malformed tool reply (attempt %d): %s", node, attempt + 1, e)
+            last_error = e
+            continue
         usage = _add_usage(usage, out.get("raw"), (time.perf_counter() - start) * 1000)
         parsed = out.get("parsed")
         if isinstance(parsed, schema):

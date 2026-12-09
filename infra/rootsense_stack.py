@@ -39,6 +39,7 @@ class RootSenseStack(cdk.Stack):
         budget_usd: float,
         llm_base_url: str,
         llm_model: str,
+        llm_structured_method: str = "function_calling",
         **kw,
     ) -> None:
         super().__init__(scope, cid, **kw)
@@ -126,6 +127,7 @@ class RootSenseStack(cdk.Stack):
                 "OPENAI_BASE_URL": llm_base_url,
                 "OPENAI_MODEL": llm_model,
                 "OPENAI_API_KEY": llm_key.value_as_string,
+                "OPENAI_STRUCTURED_METHOD": llm_structured_method,
                 "RETRIEVAL": "bm25",  # no embedding model on Lambda
                 "SOURCES": "cloudwatch",
                 "CW_LOG_GROUP": orders_logs.log_group_name,

@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     openai_base_url: str = "https://openrouter.ai/api/v1"
     openai_api_key: str = ""
     openai_model: str = "google/gemma-4-26b-a4b-it:free"  # open weights, tool calling
+    # function_calling suits most hosted open-weight models. "auto" uses strict json_schema where the schema
+    # allows it and tool calling otherwise: on Groq this avoids the 400s its server-side tool-call checks raise.
+    openai_structured_method: Literal["function_calling", "json_schema", "auto"] = "function_calling"
     llm_max_retries: int = 6  # SDK retries 429/5xx with exponential backoff (honours Retry-After)
     llm_temperature: float = 0.0
     retrieval: Literal["hybrid", "bm25"] = "hybrid"

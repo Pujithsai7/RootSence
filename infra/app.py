@@ -18,5 +18,6 @@ RootSenseStack(
     budget_usd=float(ctx("budgetUsd") or 1),
     llm_base_url=ctx("llmBaseUrl") or "https://openrouter.ai/api/v1",
     llm_model=ctx("llmModel") or "google/gemma-4-26b-a4b-it:free",
+    llm_structured_method=ctx("llmStructuredMethod") or "function_calling",
 )
 app.synth()

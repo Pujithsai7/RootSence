@@ -1,7 +1,7 @@
 # Running RootSense on AWS (free-tier services only)
 
-> **Status: tested against LocalStack, not yet deployed to a real AWS account.** What was actually run is
-> listed under [What has been tested](#what-has-been-tested). Expect small fixes on the first real deploy.
+> **Status: deployed to a real AWS account (us-east-1) in December 2026, and tested on LocalStack before that.**
+> What was actually run is listed under [What has been tested](#what-has-been-tested).
 
 ## What gets created
 
@@ -123,6 +123,31 @@ LocalStack gaps, so these parts are **not** verified:
   destroy + deploy worked. Unverified whether this happens on AWS.
 - Budgets is not in the LocalStack community image; the budget was not deployed there.
 - No real LLM ran inside Lambda.
+
+### On a real AWS account (December 2026)
+
+1. `cdk bootstrap` and `cdk deploy` (88 s). In-place updates (`cdk deploy` again with new LLM settings) worked,
+   so the LocalStack function-URL failure did not happen on AWS.
+2. `slow_dependency_with_deploy` against the `orders` Function URL: fault injected, `/health` degraded.
+   The copilot read CloudWatch Logs and EMF metrics (so the metrics agent does see data on AWS).
+3. With a local Ollama model (`qwen2.5-coder:7b`, copilot on the laptop via `scripts/copilot_on_aws.ps1`, all
+   data in AWS): right skill and action, root cause `unknown` at 0.50, about 19 minutes. Approved: executor
+   ran `enable_circuit_breaker`, `/health` back to `ok`, report in S3, row in DynamoDB.
+4. With Groq (`openai/gpt-oss-120b`) **inside the copilot Lambda**: `db_pool_exhaustion` scenario diagnosed as
+   `db_pool_exhaustion` at 0.85, skill `db-pool-exhaustion`, action `restart_service`, approval published to
+   SNS; about 6 s of LLM time. A second Lambda invocation with the approval ran the action, `/health` back to
+   `ok`, report in S3, row in DynamoDB. One scenario each, so these are demonstrations, not accuracy numbers.
+
+What this run found and fixed:
+
+- Groq's server-side checks rejected tool-calling replies three ways (a lower-cased tool name, no tool call,
+  and strict `json_schema` refusing the free-form `params` dict). `OPENAI_STRUCTURED_METHOD=auto` (CDK context
+  `llmStructuredMethod=auto`) uses strict JSON where the schema allows it and tool calling otherwise, and
+  malformed tool replies are retried once.
+- `infra/cdk.json` set the budget to $10, not the documented $1.
+- Async invocations of the copilot were retried twice by Lambda after a failure; set the function's async retry
+  attempts to 0 (`aws lambda put-function-event-invoke-config --maximum-retry-attempts 0`) so a failed run
+  doesn't repeat. Not yet in the CDK stack.
 
 ## Known gaps
 
