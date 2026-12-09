@@ -53,11 +53,13 @@ def test_cloudwatch_metrics_pivot_to_points():
     cw = FakeCW()
     pts = CloudWatchMetricSource("RootSense", client=cw).query("orders", T0, T0 + timedelta(minutes=1))
     assert pts == [
-        {"ts": T0.isoformat(), "service": "orders", "error_rate": 0.0, "rps": 20.0},
+        {"ts": T0.isoformat(), "service": "orders", "error_rate": 0.0, "rps": 4.0},  # Sum 20 over a 5 s period
         {"ts": (T0 + timedelta(seconds=5)).isoformat(), "service": "orders", "error_rate": 0.5},
     ]
     dims = cw.kw["MetricDataQueries"][0]["MetricStat"]["Metric"]["Dimensions"]
     assert dims == [{"Name": "Service", "Value": "orders"}]
+    stats = {q["Label"]: q["MetricStat"]["Stat"] for q in cw.kw["MetricDataQueries"]}
+    assert stats["latency_p95_ms"] == "p95" and stats["rps"] == "Sum" and stats["error_rate"] == "Average"
 
 
 def test_emf_line_matches_what_the_metric_source_queries():
@@ -98,6 +100,7 @@ def test_dynamodb_checkpointer_uses_our_serde():
     pytest.importorskip("langgraph_checkpoint_aws")
     saver = make_checkpointer(Settings(_env_file=None, checkpointer="dynamodb", dynamodb_table="t"))
     assert saver.serde is SERDE and saver.table_name == "t"
+    assert saver.repo.serializer.serde is SERDE  # the repository does the actual (de)serialisation
 
 
 def test_sns_approval_then_resume_across_invocations(make_deps, alert, tmp_path, monkeypatch, capsys):
@@ -126,33 +129,43 @@ def test_sns_with_memory_checkpointer_is_refused(monkeypatch):
         cli._graph()
 
 
-def test_cdk_stack_synthesizes():
+def test_cdk_stack_is_free_tier_shaped(tmp_path, monkeypatch):
     pytest.importorskip("aws_cdk")
     from aws_cdk import App
     from aws_cdk.assertions import Match, Template
 
     sys.path.insert(0, str(ROOT / "infra"))
-    from rootsense_stack import RootSenseStack
+    import rootsense_stack
 
-    t = Template.from_stack(RootSenseStack(App(), "Test", alert_email="a@example.com", budget_usd=10))
-    t.resource_count_is("AWS::EC2::NatGateway", 0)
-    t.resource_count_is("AWS::ElasticLoadBalancingV2::LoadBalancer", 0)
-    t.resource_count_is("AWS::Budgets::Budget", 1)
+    (tmp_path / "rootsense").mkdir()
+    monkeypatch.setattr(rootsense_stack, "BUNDLE", tmp_path)  # stands in for scripts/build_lambda.py output
+    stack = rootsense_stack.RootSenseStack(
+        App(), "Test", alert_email="a@example.com", budget_usd=1, llm_base_url="https://x/v1", llm_model="m"
+    )
+    t = Template.from_stack(stack)
+    resources = t.to_json()["Resources"].values()
+    allowed = {
+        "AWS::Lambda::Function", "AWS::Lambda::Url", "AWS::Lambda::Permission", "AWS::IAM::Role", "AWS::IAM::Policy",
+        "AWS::DynamoDB::Table", "AWS::S3::Bucket", "AWS::S3::BucketPolicy", "Custom::S3AutoDeleteObjects",
+        "AWS::Logs::LogGroup", "AWS::SNS::Topic", "AWS::SNS::Subscription", "AWS::Budgets::Budget",
+    }  # fmt: skip
+    assert {r["Type"] for r in resources} <= allowed  # no VPC/NAT/ALB/ECS/OpenSearch/Secrets Manager
+    tables = [r["Properties"] for r in resources if r["Type"] == "AWS::DynamoDB::Table"]
+    assert all(tb.get("BillingMode", "PROVISIONED") == "PROVISIONED" for tb in tables)
+    for unit in ("ReadCapacityUnits", "WriteCapacityUnits"):  # Always Free covers 25 of each per account
+        assert sum(tb["ProvisionedThroughput"][unit] for tb in tables) <= 25
     t.has_resource_properties(
         "AWS::DynamoDB::Table",
-        {
-            "KeySchema": [{"AttributeName": "PK", "KeyType": "HASH"}, {"AttributeName": "SK", "KeyType": "RANGE"}],
-            "BillingMode": "PAY_PER_REQUEST",
-        },
+        {"KeySchema": [{"AttributeName": "PK", "KeyType": "HASH"}, {"AttributeName": "SK", "KeyType": "RANGE"}]},
     )
-    t.has_resource_properties(
-        "AWS::IAM::Policy",
-        {
-            "PolicyDocument": {
-                "Statement": Match.array_with(
-                    [Match.object_like({"Action": Match.array_with(["bedrock:InvokeModel"])})]
-                )
-            }
-        },
-    )
+    t.resource_count_is("AWS::Budgets::Budget", 1)
     t.has_resource("AWS::DynamoDB::Table", {"DeletionPolicy": "Delete"})
+    t.has_resource("AWS::S3::Bucket", {"DeletionPolicy": "Delete"})
+    # secrets arrive as NoEcho parameters, never as literals in the template
+    params = t.to_json()["Parameters"]
+    assert params["LlmApiKey"]["NoEcho"] and params["AdminToken"]["NoEcho"]
+    t.has_resource_properties(
+        "AWS::Lambda::Function",
+        {"Environment": {"Variables": Match.object_like({"OPENAI_API_KEY": {"Ref": "LlmApiKey"}})}},
+    )
+    assert "bedrock" not in json.dumps(t.to_json())

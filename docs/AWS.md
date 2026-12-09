@@ -1,59 +1,87 @@
-# Running RootSense on AWS (Phase 4)
+# Running RootSense on AWS (free-tier services only)
 
-> **Untested against a real AWS account.** The CDK stack synthesizes, and the AWS code paths are unit-tested
-> against fake boto3 clients. Nothing has been deployed. Expect to fix small issues on the first deploy.
+> **Status: deployed to a real AWS account (us-east-1) in December 2026, and tested on LocalStack before that.**
+> What was actually run is listed under [What has been tested](#what-has-been-tested).
 
 ## What gets created
 
-| Resource | Purpose | Cost notes |
+| Resource | Purpose | Free-tier fit |
 |---|---|---|
-| VPC, 2 public subnets, **no NAT gateway** | networking | free (a NAT gateway would cost ~$32/month) |
-| ECS cluster + Fargate service `orders` (0.25 vCPU, 512 MB) | demo service, always on | ~$9/month while running |
-| Fargate task definition `copilot` (0.25 vCPU, 1 GB) | runs `rootsense run` / `resume` on demand | cents per run |
-| Cloud Map `orders.rootsense.local` | copilot -> service admin API inside the VPC (no load balancer) | ~free |
-| Log group `/rootsense/orders` (1-week retention) | logs plus EMF metrics from the service | small |
-| DynamoDB table (on demand, TTL 7 days) | LangGraph checkpoints, so an approval can come later | ~free at this volume |
-| SNS topic (+ email subscription) | approval requests | ~free |
-| AWS Budget (monthly, email at 50% / 80% / 100% forecast) | cost guard rail | free (the first 2 budgets) |
-| Bedrock | LLM calls | pay per token; the main variable cost |
+| Lambda `orders` + Function URL (256 MB) | demo service we break on purpose | Always Free: 1M requests and 400,000 GB-seconds a month |
+| Lambda `copilot` (1 GB, 10 min timeout) | investigates an alert, then resumes on approval | same allowance; a run is seconds to a few minutes |
+| DynamoDB `Checkpoints` (5 RCU / 5 WCU, TTL 7 days) | LangGraph checkpoints, so approval can come hours later | Always Free covers 25 RCU + 25 WCU provisioned |
+| DynamoDB `ServiceState` (5 / 5) | the demo service's fault state, shared by every Lambda instance | (11 of the 25 used in total) |
+| DynamoDB `Incidents` (1 / 1) | one summary row per finished incident (root cause, skill, approver, outcome, S3 key) | |
+| S3 bucket (private, SSE-S3, objects expire after 30 days) | incident reports and traces | a few KB per incident |
+| SNS topic (+ email subscription) | approval requests | Always Free: 1,000 email deliveries a month |
+| Log groups `/rootsense/orders` and the copilot's (1-week retention) | logs plus EMF metrics | 5 GB ingestion free; 8 custom metrics (10 free) |
+| AWS Budget (monthly, default $1; email when actual spend passes 1% and 50%, or forecast passes 100%) | cost guard rail | the first two budgets are free |
 
-## Prerequisites
+**Not used:** VPC, NAT gateway, load balancer, ECS, Bedrock, OpenSearch, Secrets Manager, KMS customer keys.
+The LLM is the existing `openai_compat` provider (OpenRouter or NVIDIA free endpoints), so model calls are
+not billed by AWS.
 
-- An AWS account you can afford to experiment in, AWS CLI credentials, Node.js (for the CDK CLI) and Docker.
-- Bedrock model access enabled for the model you choose, in your region.
-- `pip install -e ".[infra,aws,bedrock]"` and `npm i -g aws-cdk`.
+**What can still cost money:** `GetMetricData` is not in the free tier ($0.01 per 1,000 metrics requested;
+one investigation requests 16). CDK bootstrap leaves an S3 bucket holding the ~40 MB zipped Lambda bundle (well inside 5 GB).
+Accounts created after 15 July 2025 run on AWS credits rather than the old 12-month free tier; the
+Always Free allowances above still apply. Check your own account's Free Tier page before deploying.
 
-## Deploy
+## Secrets
+
+Nothing secret goes in the repo, the template or `cdk.out`. Two NoEcho CloudFormation parameters are passed
+at deploy time:
+
+- `LlmApiKey`: your OpenRouter or NVIDIA key.
+- `AdminToken`: any random string of 16+ characters. The demo service's Function URL is public (the load
+  generator runs on your machine), so its `/admin/*` routes require this value in an `x-admin-token` header.
+
+Both end up as Lambda environment variables, visible to anyone with Lambda read access in your account.
+That is acceptable for a personal account; use Secrets Manager (not free) for anything shared.
+
+## Deploy (on your own machine)
+
+Prerequisites: an AWS account, the AWS CLI signed in (`aws sts get-caller-identity` works), Node.js 20+,
+Python 3.11+. Docker is **not** needed.
 
 ```bash
+pip install -e ".[dev,aws,lambda,infra]"
+npm install -g aws-cdk
+python scripts/build_lambda.py            # Linux wheels into infra/build/lambda (~100 MB unzipped)
+
 cd infra
-cdk synth -c alertEmail=you@example.com -c budgetUsd=10   # check the template first
-cdk bootstrap                                              # once per account/region
-cdk deploy -c alertEmail=you@example.com -c budgetUsd=10
+cdk bootstrap                              # once per account/region
+cdk deploy -c alertEmail=you@example.com \
+  -c llmBaseUrl=https://openrouter.ai/api/v1 -c llmModel=google/gemma-4-26b-a4b-it:free \
+  --parameters LlmApiKey=$OPENAI_API_KEY --parameters AdminToken=$ADMIN_TOKEN
 ```
 
-Confirm the SNS subscription email. Note the stack outputs: `ClusterName`, `CopilotTaskDef`, `Subnets`,
-`SecurityGroup`.
+For NVIDIA use `-c llmBaseUrl=https://integrate.api.nvidia.com/v1 -c llmModel=<model id>`. Confirm the two
+emails AWS sends (SNS subscription, and budget notifications go to the same address). Note the outputs:
+`OrdersUrl`, `CopilotFunction`, `ReportsBucket`, `IncidentsTable`.
 
 ## Run an investigation
 
-1. Break the service. It has no public endpoint, so run the scenario as a task, or temporarily open port 8080
-   to your IP and run `python -m chaos.run_scenario <name> --url http://<task-public-ip>:8080`.
-2. Start the copilot with the alert JSON:
-
 ```bash
-aws ecs run-task --cluster <ClusterName> --launch-type FARGATE --task-definition <CopilotTaskDef> \
-  --network-configuration "awsvpcConfiguration={subnets=[<subnet>],securityGroups=[<sg>],assignPublicIp=ENABLED}" \
-  --overrides '{"containerOverrides":[{"name":"copilot","environment":[{"name":"BEDROCK_MODEL_ID","value":"<model-id>"}],
-               "command":["python","-m","rootsense.cli","run","--no-stream","--alert-json","<alert JSON>"]}]}'
+# 1. Break the service and write the alert (runs the load generator from your machine)
+ADMIN_TOKEN=... python -m chaos.run_scenario slow_dependency_with_deploy --url <OrdersUrl> --out var/alert.json
+
+# 2. Start the copilot (async, so the CLI doesn't time out while the LLM thinks)
+aws lambda invoke --function-name <CopilotFunction> --invocation-type Event \
+  --cli-binary-format raw-in-base64-out \
+  --payload "{\"action\":\"run\",\"alert\":$(cat var/alert.json)}" /dev/stdout
+
+# 3. Read the approval email (or the log group), then approve or reject
+aws lambda invoke --function-name <CopilotFunction> --invocation-type Event \
+  --cli-binary-format raw-in-base64-out \
+  --payload '{"action":"resume","incident_id":"inc-xxxxxxxx","approve":true,"approver":"you"}' /dev/stdout
+
+# 4. The report
+aws s3 cp s3://<ReportsBucket>/reports/inc-xxxxxxxx.md -
+aws dynamodb scan --table-name <IncidentsTable>
 ```
 
-3. The task investigates, publishes the plan to SNS, saves state to DynamoDB, and exits.
-4. To approve, run the same task with the command
-   `["python","-m","rootsense.cli","resume","<incident_id>","--approve","--approver","<you>"]`.
-   It must run inside the VPC, because the executor calls the service's admin API.
-
-Slack: subscribe AWS Chatbot to the SNS topic (console setup, not in CDK, untested).
+Nothing executes on step 2: the graph pauses at `interrupt()` and the state is in DynamoDB. Step 3 runs the
+executor, which re-checks the approval and the skill's allowlist before calling the service's admin API.
 
 ## Teardown (do this when you're done)
 
@@ -61,13 +89,71 @@ Slack: subscribe AWS Chatbot to the SNS topic (console setup, not in CDK, untest
 cd infra && cdk destroy
 ```
 
-Every stateful resource has `RemovalPolicy.DESTROY`. Then check in the console that nothing is left:
-- ECR assets repository `cdk-*-container-assets-*` (created by bootstrap; delete the images to stop storage charges)
-- CloudWatch log groups for the copilot task
-- the budget, if you want to keep it, stays harmless (budgets are free)
+Every resource is `RemovalPolicy.DESTROY`, and the reports bucket empties itself first. What stays behind:
 
-## Not done / known gaps
+- the CDK bootstrap stack `CDKToolkit` and its assets bucket. Delete them with
+  `aws cloudformation delete-stack --stack-name CDKToolkit` after emptying the `cdk-*-assets-*` bucket.
+- the budget, if you deployed with `alertEmail`: it goes with the stack.
 
-- No CloudWatch alarm -> EventBridge -> `run-task` wiring yet; investigations are started by hand.
-- History retrieval on Bedrock uses BM25 only (no Bedrock embeddings model wired in yet).
-- The IAM `bedrock:*` actions use `resources=["*"]`; scope them to the chosen model ARN.
+## What has been tested
+
+On LocalStack 4.14 (community image, run in Docker, no AWS account), December 2026:
+
+1. `cdk deploy` of this stack: every resource created.
+2. `chaos.run_scenario slow_dependency_with_deploy` against the `orders` Function URL: the fault was
+   injected through the token-protected admin API, `/health` turned `degraded`, logs reached CloudWatch Logs.
+   A request without the token got 403.
+3. The copilot, run on the host against LocalStack's CloudWatch Logs, DynamoDB, SNS and S3 with the
+   **scripted LLM** (`scripts/demo_scripted.py`): it diagnosed, published the approval to SNS and stopped;
+   a separate `resume --approve` process loaded the checkpoint from DynamoDB, called the admin API on the
+   Lambda, saw `/health` back to `ok`, wrote the report to S3 and the summary row to DynamoDB.
+4. The copilot **Lambda** itself, invoked with the alert: it loaded, read the logs and failed at the first
+   LLM call (no internet or API key inside LocalStack), which shows packaging and wiring, not diagnosis.
+5. `cdk destroy` with an object in the reports bucket: nothing left but the bootstrap bucket.
+
+This run found one real bug, now fixed: the DynamoDB checkpointer was not using the project's restricted
+serializer for reads and writes (`rootsense/checkpoint.py`).
+
+LocalStack gaps, so these parts are **not** verified:
+
+- LocalStack ignores a Lambda's custom log group, so for the test the copilot read `/aws/lambda/<fn>`.
+- LocalStack does not turn EMF log lines into CloudWatch metrics, and rejects the `p95` statistic, so the
+  metrics agent saw no data. On AWS, EMF metrics take about a minute to become queryable.
+- A second `cdk deploy` (an in-place update) failed on LocalStack while replacing the function URL;
+  destroy + deploy worked. Unverified whether this happens on AWS.
+- Budgets is not in the LocalStack community image; the budget was not deployed there.
+- No real LLM ran inside Lambda.
+
+### On a real AWS account (December 2026)
+
+1. `cdk bootstrap` and `cdk deploy` (88 s). In-place updates (`cdk deploy` again with new LLM settings) worked,
+   so the LocalStack function-URL failure did not happen on AWS.
+2. `slow_dependency_with_deploy` against the `orders` Function URL: fault injected, `/health` degraded.
+   The copilot read CloudWatch Logs and EMF metrics (so the metrics agent does see data on AWS).
+3. With a local Ollama model (`qwen2.5-coder:7b`, copilot on the laptop via `scripts/copilot_on_aws.ps1`, all
+   data in AWS): right skill and action, root cause `unknown` at 0.50, about 19 minutes. Approved: executor
+   ran `enable_circuit_breaker`, `/health` back to `ok`, report in S3, row in DynamoDB.
+4. With Groq (`openai/gpt-oss-120b`) **inside the copilot Lambda**: `db_pool_exhaustion` scenario diagnosed as
+   `db_pool_exhaustion` at 0.85, skill `db-pool-exhaustion`, action `restart_service`, approval published to
+   SNS; about 6 s of LLM time. A second Lambda invocation with the approval ran the action, `/health` back to
+   `ok`, report in S3, row in DynamoDB. One scenario each, so these are demonstrations, not accuracy numbers.
+
+What this run found and fixed:
+
+- Groq's server-side checks rejected tool-calling replies three ways (a lower-cased tool name, no tool call,
+  and strict `json_schema` refusing the free-form `params` dict). `OPENAI_STRUCTURED_METHOD=auto` (CDK context
+  `llmStructuredMethod=auto`) uses strict JSON where the schema allows it and tool calling otherwise, and
+  malformed tool replies are retried once.
+- `infra/cdk.json` set the budget to $10, not the documented $1.
+- Async invocations of the copilot were retried twice by Lambda after a failure; set the function's async retry
+  attempts to 0 (`aws lambda put-function-event-invoke-config --maximum-retry-attempts 0`) so a failed run
+  doesn't repeat. Not yet in the CDK stack.
+
+## Known gaps
+
+- The scenario runner can't read the service's metrics when the service is remote, so `alert.observed` is
+  0.0 and triage rates the severity low. Reading the value back from CloudWatch would fix it.
+- Investigations are started by hand: no CloudWatch alarm -> EventBridge -> Lambda wiring yet.
+- History retrieval uses BM25 only on Lambda (no embedding model); past incidents in the `Incidents` table
+  are not fed back into retrieval yet.
+- The demo service's shared state is last-write-wins: fine while load and remediation don't overlap.

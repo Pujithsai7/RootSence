@@ -6,7 +6,8 @@ When a production alert fires, RootSense investigates it: agents gather evidence
 postmortems, form a root-cause hypothesis with a confidence score, pick a runbook skill, propose a fix from
 that skill's allowlist only, and **wait for human approval** before executing anything.
 
-> Status: **Phase 5** (all phases built). Local path runs with Ollama; AWS code is written but not deployed;
+> Status: **Phase 5** (all phases built). Local path runs with Ollama; the AWS stack (Lambda, DynamoDB, S3) is
+> tested against LocalStack but not yet deployed to a real account;
 > eval numbers are pending the first local `make eval` run. The evaluation harness is built; the results table below is waiting for
 > its first real run. See [docs/PLAN.md](docs/PLAN.md).
 
@@ -26,17 +27,19 @@ flowchart TB
     OL[Ollama qwen2.5:7b]
     MEM[(MemorySaver)]
   end
-  subgraph AWS["AWS (Phase 4, untested)"]
+  subgraph AWS["AWS free tier (tested on LocalStack)"]
     CWL[CloudWatch Logs] --> LS
     CWM[CloudWatch metrics via EMF] --> MS
-    BR[Bedrock]
+    OR[OpenRouter / NVIDIA free models]
     DDB[(DynamoDB checkpoints)]
     SNS[SNS approval email]
+    S3[(S3 reports + DynamoDB incidents)]
   end
   SVC[Demo orders service + chaos faults] --> F1 & F2
-  SVC -. ECS stdout .-> CWL & CWM
+  SVC -. Lambda stdout .-> CWL & CWM
   G[LangGraph copilot] --> Telemetry
-  G -- LLM --> OL & BR
+  G -- LLM --> OL & OR
+  G -- report --> S3
   G -- checkpoints --> MEM & DDB
   G -- interrupt --> H{{Human approval: CLI or SNS + resume}}
   H -- approved --> X[Executor: allowlisted admin API calls] --> SVC
@@ -119,20 +122,26 @@ graph start to the final root-cause pass.
 | Structured outputs everywhere | `structured_call()` wraps `with_structured_output(include_raw=True)`: validated objects, one retry on bad JSON, token usage captured for cost-per-incident. Category is a `Literal`, so the model cannot invent one. |
 | Progressive disclosure for skills | The selector sees only names + descriptions; the full SKILL.md is loaded for the chosen skill. Prompt cost stays flat as skills grow. |
 | "LLM proposes, code disposes" | Remediation output is filtered against the skill's allowlist and Pydantic param schemas (e.g. pool size 10–50). The executor re-checks approval and allowlist (defence in depth). |
-| `interrupt()` + checkpointer for approval | The graph pauses with state persisted; resume with `Command(resume=...)`. MemorySaver locally, DynamoDB in Phase 4, so approval can come from Slack hours later. |
+| `interrupt()` + checkpointer for approval | The graph pauses with state persisted; resume with `Command(resume=...)`. MemorySaver locally, DynamoDB on AWS, so approval can come hours later from another process. |
 | Hybrid retrieval with RRF | BM25 catches exact error tokens (`Errno 28`), embeddings (`nomic-embed-text` via Ollama) catch paraphrases. Reciprocal Rank Fusion merges ranks without calibrating score scales. If the embedding model is missing, retrieval falls back to BM25 instead of failing the incident. |
 | Source interfaces | Agents depend on `LogSource` / `MetricSource` / `HistorySource` protocols, so CloudWatch replaces local files without touching nodes. |
 | Honest demo data | Faults log real library error text (`QueuePool limit ... reached`, `Errno 28`), never the ground-truth label (a test enforces it), plus noise and red herrings. |
 
-## AWS (Phase 4, untested on real AWS)
+## AWS (free-tier services only; tested on LocalStack, not yet on a real account)
 
-The same code runs on AWS by flipping env vars: `SOURCES=cloudwatch`, `LLM_PROVIDER=bedrock`,
-`CHECKPOINTER=dynamodb`, `APPROVAL=sns`. The CDK stack (`infra/`) creates the demo service on ECS Fargate,
-an on-demand copilot task, DynamoDB checkpoints, SNS approvals and a budget alarm, with no NAT gateway and no
-load balancer to keep idle cost near zero. The approval flow: the copilot pauses, publishes the plan to SNS
-and exits; `rootsense resume <incident_id> --approve` continues from the DynamoDB checkpoint.
-**It synthesizes and is unit-tested with fake AWS clients, but has never been deployed.** Deploy and
-teardown steps: [docs/AWS.md](docs/AWS.md). Vector store cost comparison: [docs/vector-store-costs.md](docs/vector-store-costs.md).
+The same code runs on AWS by flipping env vars: `SOURCES=cloudwatch`, `CHECKPOINTER=dynamodb`,
+`APPROVAL=sns`, `REPORTS_BUCKET=...`. The CDK stack (`infra/`) uses only services with an Always Free
+allowance: the demo service and the copilot are two Lambda functions (the service behind a Function URL), with
+DynamoDB (provisioned, within the 25 RCU/WCU free allowance) for checkpoints, shared fault state and incident
+history, S3 for reports, SNS for approvals and a $1 budget alarm. No VPC, NAT gateway, load balancer, ECS or
+Bedrock; the LLM stays on free OpenAI-compatible endpoints. The approval flow: the copilot Lambda pauses at
+`interrupt()`, publishes the plan to SNS and returns; a second invocation with `approve: true` resumes from the
+DynamoDB checkpoint and runs the allowlisted fix.
+
+**Tested against LocalStack** (deploy, fault injection, diagnosis with a scripted LLM, approval across
+processes via DynamoDB, fix, report in S3, destroy). LocalStack gaps and what was not verified are listed in
+[docs/AWS.md](docs/AWS.md), with deploy and teardown steps. Bedrock support is still in the code
+(`LLM_PROVIDER=bedrock`) but not deployed. Vector store cost comparison: [docs/vector-store-costs.md](docs/vector-store-costs.md).
 
 ## Layout
 

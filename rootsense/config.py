@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     openai_base_url: str = "https://openrouter.ai/api/v1"
     openai_api_key: str = ""
     openai_model: str = "google/gemma-4-26b-a4b-it:free"  # open weights, tool calling
+    # function_calling suits most hosted open-weight models. "auto" uses strict json_schema where the schema
+    # allows it and tool calling otherwise: on Groq this avoids the 400s its server-side tool-call checks raise.
+    openai_structured_method: Literal["function_calling", "json_schema", "auto"] = "function_calling"
     llm_max_retries: int = 6  # SDK retries 429/5xx with exponential backoff (honours Retry-After)
     llm_temperature: float = 0.0
     retrieval: Literal["hybrid", "bm25"] = "hybrid"
@@ -40,7 +43,7 @@ class Settings(BaseSettings):
     postmortems_dir: Path = ROOT / "data" / "postmortems"
     log_level: str = "INFO"
 
-    # AWS (Phase 4). Defaults keep everything local; flip these on ECS.
+    # AWS. Defaults keep everything local; the CDK stack sets these on the copilot Lambda.
     sources: Literal["local", "cloudwatch"] = "local"
     cw_log_group: str = "/rootsense/orders"
     cw_metric_namespace: str = "RootSense"
@@ -48,6 +51,9 @@ class Settings(BaseSettings):
     dynamodb_table: str = "rootsense-checkpoints"
     approval: Literal["cli", "sns"] = "cli"
     sns_topic_arn: str = ""
+    admin_token: str = ""  # sent as x-admin-token to the demo service's /admin/* API when set
+    reports_bucket: str = ""  # when set, reports also go to S3 and an incident record to DynamoDB
+    incidents_table: str = ""
 
 
 @lru_cache

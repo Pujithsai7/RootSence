@@ -27,8 +27,9 @@
 - Baseline: a single LLM call with raw logs. Results table in README, reported honestly
 
 ### Phase 4 — AWS
-- CDK (Python): service on ECS Fargate, CloudWatch Logs/Metrics sources, Bedrock, DynamoDB checkpointer,
-  Slack/SNS approval, budget alert, teardown instructions
+- CDK (Python): free-tier only. Service and copilot on Lambda, CloudWatch Logs/Metrics sources, DynamoDB
+  checkpointer + incident history, S3 reports, SNS approval, budget alert, teardown instructions
+  (first version used ECS Fargate + Bedrock; replaced to keep the idle cost at zero)
 - Vector store cost comparison: OpenSearch Serverless vs S3 Vectors vs FAISS-on-S3
 
 ### Phase 5 — Polish
@@ -41,7 +42,7 @@
 | 1 | Done | First real Ollama run (Windows) exposed a wrong skill choice, a Windows encoding crash and a misleading metric; fixed in PR #4. |
 | 2 | Done | Hybrid retrieval (BM25 + Ollama embeddings, RRF, BM25 fallback), LangSmith tracing via env + local `reports/<id>.trace.json`, live token streaming in the CLI. BM25 vs hybrid is compared on the dev split in Phase 3. |
 | 3 | Done (awaiting first real numbers) | 20 scenarios (8 dev / 12 test), single-call baseline, `make eval` harness (starts its own service, writes results.jsonl + summary.md). No numbers yet: the first real Ollama run fills the README table. |
-| 4 | Done (untested on real AWS) | **Untested on real AWS.** CDK stack synthesizes; CloudWatch sources, DynamoDB checkpointer, SNS approval + `resume`, EMF metrics, Bedrock provider unit-tested with fakes. See `docs/AWS.md` and `docs/vector-store-costs.md`. |
+| 4 | Done (tested on LocalStack, not on real AWS) | Moved from ECS Fargate + Bedrock to free-tier services: two Lambdas, DynamoDB (provisioned, within Always Free), S3, SNS, budget. Deployed and exercised end to end on LocalStack 4.14 with a scripted LLM; found and fixed a checkpoint serializer bug. **Not yet deployed to a real AWS account.** See `docs/AWS.md` for exactly what ran and the LocalStack gaps. |
 | 5 | In review | GitHub Actions CI (lint, unit, e2e, cdk synth), architecture diagram, recorded demo run in `docs/demo/` (scripted LLM). No GIF: a text transcript is easier to review and diff. |
 
 ### Known limitations

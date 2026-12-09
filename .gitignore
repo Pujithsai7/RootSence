@@ -9,4 +9,6 @@ reports/
 *.egg-info/
 results/*/telemetry/
 infra/cdk.out/
+infra/build/
+/build/
 cdk.context.json
