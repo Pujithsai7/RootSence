@@ -38,6 +38,7 @@ skills/<name>/SKILL.md   runbook skills (YAML frontmatter + body)
 data/postmortems/        past incident write-ups for the history RAG agent
 demo_service/            FastAPI orders service, fault injection, JSON logs + metrics to files
 chaos/                   scenarios.yaml, load generator, scenario runner (writes var/alert.json)
+dashboard/                read-only Streamlit view of recorded incident reports (own requirements.txt)
 tests/                   unit tests — never call an LLM or the network
 ```
 
