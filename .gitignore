@@ -12,3 +12,4 @@ infra/cdk.out/
 infra/build/
 /build/
 cdk.context.json
+.streamlit/secrets.toml

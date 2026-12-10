@@ -14,7 +14,7 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-      - run: pip install -e ".[dev,aws,lambda]"
+      - run: pip install -e ".[dev,aws,lambda]" -r dashboard/requirements.txt
       - name: Lint
         run: ruff check . && ruff format --check .
       - name: Unit tests (no LLM, no network)

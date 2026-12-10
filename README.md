@@ -85,6 +85,18 @@ requests/day (about 10 scenarios at ~5 calls each), so start with a sample:
 
 For LangSmith tracing, set `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` (see `.env.example`).
 
+## Dashboard
+
+`dashboard/app.py` is a read-only Streamlit view of the two incident runs that finished on AWS. It needs no LLM,
+AWS access or secrets.
+
+```bash
+pip install -r dashboard/requirements.txt
+streamlit run dashboard/app.py
+```
+
+To host it on Streamlit Community Cloud, create an app from this repo with the main file path `dashboard/app.py`.
+
 ## Results
 
 20 chaos scenarios (`chaos/scenarios.yaml`), 8 dev / 12 test, each with ground truth and 0–1 red herrings
