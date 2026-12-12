@@ -1,0 +1,12 @@
+[browser]
+gatherUsageStats = false
+
+[theme]
+baseRadius = "0.75rem"
+metricValueFontSize = "1.5rem"
+
+[theme.light]
+primaryColor = "#257de0"
+
+[theme.dark]
+primaryColor = "#338ced"
